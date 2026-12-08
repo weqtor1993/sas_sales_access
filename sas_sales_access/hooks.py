@@ -15,6 +15,9 @@ required_apps = ["erpnext", "crm"]
 after_install = "sas_sales_access.install.after_install"
 after_migrate = ["sas_sales_access.install.after_migrate"]
 
+# Кнопка "Призначити менеджерам" на формі Customer (public/js/customer.js).
+doctype_js = {"Customer": "public/js/customer.js"}
+
 # Фільтр списків (get_list). Правила AND-ються з правилами CRM, тобто тільки звужують доступ.
 permission_query_conditions = {
     "CRM Deal": "sas_sales_access.permissions.deal_conditions",
