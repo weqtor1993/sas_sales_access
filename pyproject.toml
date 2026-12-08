@@ -1,0 +1,16 @@
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "sas_sales_access"
+version = "0.1.0"
+description = "SAS: per-manager visibility of CRM deals and communication history"
+authors = [{ name = "SAS" }]
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary - license to be decided" }
+dependencies = []
+
+[tool.flit.module]
+name = "sas_sales_access"
