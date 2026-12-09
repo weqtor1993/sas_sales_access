@@ -122,9 +122,14 @@ def _managers(cell):
     return list(dict.fromkeys(m.strip().lower() for m in raw.split("\n") if m.strip()))
 
 
+CUSTOMER_NAME_MAX = 140  # ліміт поля «Назва клієнта» в ERPNext
+
+
 def _create_customer(c):
     name = c["name"].strip()
-    customer_name = (c["customer_name"] or "").strip() or name
+    full_name = (c["customer_name"] or "").strip() or name
+    # Довша назва скорочується до 140 символів; повний текст зберігаємо коментарем у картці.
+    customer_name = full_name[:CUSTOMER_NAME_MAX].rstrip()
     # Група з листа (ТОВ / ФОП / ФО); якщо порожня — визначаємо за назвою.
     group = (c.get("customer_group") or "").strip() or customer_group_for(customer_name)
     if group not in CUSTOMER_GROUPS:
@@ -146,6 +151,16 @@ def _create_customer(c):
     # Менеджери клієнта (таблиця managers) і account_manager (перший) — до insert, щоб одна транзакція.
     set_managers(doc, managers)
     doc.insert(ignore_permissions=True, set_name=name)
+    if full_name != customer_name:
+        frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "Customer",
+                "reference_name": doc.name,
+                "content": f"Повна назва з листа (скорочено в полі «Назва клієнта» до {CUSTOMER_NAME_MAX} символів):\n{full_name}",
+            }
+        ).insert(ignore_permissions=True)
     return doc
 
 
@@ -161,7 +176,8 @@ def _create_contact(c, customer_name):
     emails = _split_emails(c.get("email_id"))
     phone = (c.get("phone") or "").strip()
     primary = (c.get("is_primary") or "").strip().lower() == "так"
-    first = _contact_name(c) or customer_name
+    full_first = _contact_name(c) or customer_name
+    first = full_first[:CUSTOMER_NAME_MAX].rstrip()  # ліміт поля «Ім'я» в Contact — як у Customer
     doc = frappe.get_doc(
         {
             "doctype": "Contact",
@@ -175,6 +191,16 @@ def _create_contact(c, customer_name):
         }
     )
     doc.insert(ignore_permissions=True, set_name=c["contact"].strip())
+    if full_first != first:
+        frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "Contact",
+                "reference_name": doc.name,
+                "content": f"Повне ім'я з листа (скорочено до {CUSTOMER_NAME_MAX} символів):\n{full_first}",
+            }
+        ).insert(ignore_permissions=True)
     return doc
 
 
