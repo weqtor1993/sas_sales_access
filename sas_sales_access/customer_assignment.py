@@ -1,22 +1,33 @@
-"""Призначення клієнта менеджерам (етап міграції бази клієнтів, див. Migration Octools.md).
+"""Менеджери клієнта — в самій ERP (Customer), без CRM.
 
 Модель:
-- Customer — одна картка на клієнта, спільна для всіх.
-- Призначення = CRM Lead з lead_owner = менеджер і erp_customer = Customer.
-  Один клієнт може мати по одному Lead у кожного менеджера, який з ним працює.
-- Приватні дані (розмови, дзвінки, нотатки) живуть на Lead/Deal менеджера,
-  тож інший менеджер їх не бачить (правила в permissions.py).
+- Customer.managers — таблиця «Менеджери клієнта» (Table MultiSelect → Customer Manager.user).
+  Менеджери рівноправні, «основного» немає.
+- Менеджер з роллю SAS Sales Manager бачить клієнта, якщо його email є в managers.
+  Правило додається в list-фільтри і в перевірку доступу до картки (hooks.py).
+- Призначати і змінювати може System Manager (у картці клієнта — звичайне поле).
+- Імпорт з таблиці BRAIN-клієнти (колонка «Менеджер», email через перенос рядка) пише ту саму таблицю.
 
-Функція ідемпотентна: повторний виклик для тієї самої пари не створює дубля.
+Поле account_manager (стандартне, одне посилання) заповнюється першим менеджером для сумісності
+зі звітами ERP. Права і видимість його не використовують.
 """
 
 import frappe
 from frappe import _
 
-from .permissions import RESTRICTED_ROLE
+RESTRICTED_ROLE = "SAS Sales Manager"
 
 # Призначати може адміністратор або System Manager.
 ASSIGN_ROLES = ("System Manager",)
+
+
+def is_restricted(user=None):
+    """Менеджер з роллю SAS Sales Manager, який не є System Manager або Administrator."""
+    user = user or frappe.session.user
+    if not user or user == "Administrator":
+        return False
+    roles = frappe.get_roles(user)
+    return RESTRICTED_ROLE in roles and "System Manager" not in roles
 
 
 def _ensure_can_assign():
@@ -33,41 +44,35 @@ def _ensure_manager(email):
         frappe.throw(_("{0} не має ролі {1}").format(email, RESTRICTED_ROLE))
 
 
+def normalize_managers(managers):
+    """Список email без порожніх і дублів, у нижньому регістрі."""
+    return list(dict.fromkeys(m.strip().lower() for m in (managers or []) if m and m.strip()))
+
+
+def set_managers(cust_doc, managers):
+    """Записує менеджерів у документ Customer (без збереження). Повертає список email."""
+    emails = normalize_managers(managers)
+    for email in emails:
+        _ensure_manager(email)
+    cust_doc.set("managers", [{"user": email} for email in emails])
+    cust_doc.account_manager = emails[0] if emails else None
+    return emails
+
+
 def assign_customer_to_managers(customer, managers):
-    """Створює по одному CRM Lead на кожного менеджера. Повертає {менеджер: lead_name}."""
+    """Замінює список менеджерів клієнта. Ідемпотентно: однаковий список нічого не змінює."""
     _ensure_can_assign()
     if isinstance(managers, str):
         managers = frappe.parse_json(managers)
     if not managers:
         frappe.throw(_("Не вказано жодного менеджера"))
 
-    cust = frappe.get_doc("Customer", customer)
-    result = {}
-
-    for manager in managers:
-        _ensure_manager(manager)
-
-        existing = frappe.db.get_value(
-            "CRM Lead", {"erp_customer": cust.name, "lead_owner": manager}, "name"
-        )
-        if existing:
-            result[manager] = existing
-            continue
-
-        lead = frappe.get_doc(
-            {
-                "doctype": "CRM Lead",
-                "first_name": cust.customer_name,
-                "organization": cust.customer_name if cust.customer_type == "Company" else None,
-                "mobile_no": cust.mobile_no,
-                "email": cust.email_id,
-                "lead_owner": manager,
-                "erp_customer": cust.name,
-            }
-        ).insert(ignore_permissions=True)
-        result[manager] = lead.name
-
-    return result
+    doc = frappe.get_doc("Customer", customer)
+    before = [r.user for r in doc.get("managers") or []]
+    emails = set_managers(doc, managers)
+    if before != emails:
+        doc.save(ignore_permissions=True)
+    return emails
 
 
 @frappe.whitelist()
@@ -76,31 +81,24 @@ def assign_customer(customer, managers):
     return assign_customer_to_managers(customer, managers)
 
 
-@frappe.whitelist()
-def get_managers():
-    """Список менеджерів для діалогу призначення: [{value, description}]."""
-    _ensure_can_assign()
-    users = frappe.get_all(
-        "Has Role",
-        filters={"role": RESTRICTED_ROLE, "parenttype": "User"},
-        pluck="parent",
+# ---- фільтр списку і перевірка доступу до картки ----
+
+def customer_conditions(user=None):
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    u = frappe.db.escape(user)
+    return (
+        "exists (select 1 from `tabCustomer Manager` cm "
+        "where cm.parent = `tabCustomer`.`name` and cm.parenttype = 'Customer' "
+        f"and cm.user = {u})"
     )
-    rows = frappe.get_all(
-        "User",
-        filters={"name": ["in", users], "enabled": 1},
-        fields=["name", "full_name"],
-        order_by="full_name asc",
-    )
-    return [{"value": r.name, "description": r.full_name or r.name} for r in rows]
 
 
-@frappe.whitelist()
-def get_assignments(customer):
-    """Менеджери, яким призначено клієнта. Видно лише тим, хто може призначати."""
-    _ensure_can_assign()
-    return frappe.get_all(
-        "CRM Lead",
-        filters={"erp_customer": customer},
-        fields=["lead_owner", "name"],
-        order_by="lead_owner asc",
-    )
+def has_customer_permission(doc, ptype=None, user=None):
+    user = user or frappe.session.user
+    # Frappe трактує будь-яке значення, крім True, як відмову (None теж). Для звичайних користувачів — True:
+    # це «не заперечую», доступ усе одно визначають ролі.
+    if not is_restricted(user):
+        return True
+    return user in [r.user for r in doc.get("managers") or []]
