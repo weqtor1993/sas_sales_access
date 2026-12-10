@@ -110,7 +110,7 @@ bench --site frontend run-tests --app sas_sales_access
 | `call_workflow.py` | Воркфлов обдзвону, кластер, черга, права на історію, довідники для форм |
 | `brain_sheets_import.py`, `sheets_export.py`, `name_parser.py` | Обмін з Google-таблицями BRAIN (див. TZ-02) |
 | `patches.txt`, `patches/v0_1/` | Одноразові міграції даних |
-| `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry` |
+| `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry`, `SAS Column Settings` + `SAS Column Setting` |
 | `sas_sales_access/report/` | Звіти «Продзвін» і «УВ-черга» |
 | `public/js/customer.js` | Кнопки обдзвону в картці клієнта |
 | `deploy/apps.json.example` | Приклад списку застосунків для збірки |
@@ -120,5 +120,5 @@ bench --site frontend run-tests --app sas_sales_access
 - Міграція персональних даних з таблиць менеджерів (M1–M8, TZ-01 §7) ще не реалізована.
 - Інлайн-редагування «завдання» і «конкурент» у звіті «Продзвін» ще не зроблено (TZ-01 T15).
 - Вкладка «По менеджерах» у картці клієнта ще не зроблена (TZ-01 T18).
-- Налаштування зон колонок (`SAS Column Settings`, TZ-01 T04) ще не зроблено.
+- Зони колонок (`SAS Column Settings`, TZ-01 T04): Single з таблицею `SAS Column Setting`. Зона визначає `target` (Спільна → Customer, Персональна → Customer Manager). Зміна зони заповненої колонки блокується (`column_settings.py`). Доступ — тільки System Manager. Тести: `tests/test_column_settings.py`.
 - Імпорт з Google Sheets створює рядки `Customer Manager` лише з призначенням (персональні поля порожні). Перенос персональних значень з таблиць — окрема міграція (див. вище).
