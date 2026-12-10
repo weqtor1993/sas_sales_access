@@ -29,11 +29,37 @@ def after_install():
 def after_migrate():
     ensure_roles()
     ensure_customer_base()
+    ensure_customer_overview_order()
     ensure_contact_base()
     ensure_customer_manager_base()
     ensure_spheres()
     ensure_customer_groups()
     ensure_selling_calls_menu()
+
+
+# Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
+# Механізм той самий, що в Customize Form: Property Setter DocType.field_order (повний список полів).
+# Ідемпотентно: повторний migrate нічого не змінює. Решта «Деталі» (валюта, прайс, лояльність) лишається як є.
+OVERVIEW_MOVED_FIELDS = ["customer_name", "customer_type", "customer_group", "territory", "sphere"]
+OVERVIEW_ANCHOR = "overview_html"  # «Активності» ERPNext; переносимо одразу після нього
+
+
+def ensure_customer_overview_order():
+    names = [f.fieldname for f in frappe.get_meta("Customer").fields]
+    order = [n for n in names if n not in OVERVIEW_MOVED_FIELDS]
+    position = order.index(OVERVIEW_ANCHOR) + 1
+    order[position:position] = OVERVIEW_MOVED_FIELDS
+    value = json.dumps(order)
+    current = frappe.db.get_value(
+        "Property Setter", {"doc_type": "Customer", "property": "field_order"}, "value"
+    )
+    if current == value:
+        return
+    frappe.make_property_setter(
+        {"doctype": "Customer", "doctype_or_field": "DocType", "property": "field_order", "value": value},
+        is_system_generated=False,
+    )
+    frappe.clear_cache(doctype="Customer")
 
 
 # Пункт «Продзвін» у воркспейсі «Selling» (меню «Клієнти», TZ-01 §6.2).
