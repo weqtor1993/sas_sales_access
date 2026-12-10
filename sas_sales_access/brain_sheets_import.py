@@ -77,15 +77,8 @@ def _split_emails(cell):
     return [e.strip() for e in (cell or "").split("\n") if e.strip()]
 
 
-def _clear_crm_lead_links():
-    """Знімає erp_customer з CRM Lead. Таблиці немає, якщо CRM Lead не створено — тоді нічого знімати."""
-    if frappe.db.table_exists("CRM Lead"):
-        frappe.db.sql("update `tabCRM Lead` set erp_customer = NULL where erp_customer is not NULL")
-
-
 def _wipe():
-    """Видаляє Contact, прив'язані до клієнтів, і всіх Customer. Знімає посилання з CRM Lead (якщо CRM встановлено)."""
-    _clear_crm_lead_links()
+    """Видаляє Contact, прив'язані до клієнтів, і всіх Customer (разом із рядками Customer Manager)."""
     contacts = frappe.db.sql(
         "select distinct parent from `tabDynamic Link` where parenttype = 'Contact' and link_doctype = 'Customer'",
         pluck=True,
@@ -345,8 +338,6 @@ def _wipe_fast():
         pluck=True,
     )
     stats = {"contacts": len(contacts)}
-
-    _clear_crm_lead_links()
 
     for dt in cust_children:
         frappe.db.delete(dt, {"parenttype": "Customer"})

@@ -7,16 +7,28 @@
 import frappe
 
 from .customer_assignment import RESTRICTED_ROLE
+from .dictionaries import (
+    CLIENT_TYPE_VALUES,
+    CLUSTER_VALUES,
+    COMPETITOR_VALUES,
+    CUSTOMER_JOURNEY_VALUES,
+    FUNNEL_VALUES,
+    REMOVAL_REASONS,
+)
 
 
 def after_install():
     ensure_roles()
     ensure_customer_base()
+    ensure_contact_base()
+    ensure_customer_manager_base()
 
 
 def after_migrate():
     ensure_roles()
     ensure_customer_base()
+    ensure_contact_base()
+    ensure_customer_manager_base()
     ensure_spheres()
     ensure_customer_groups()
 
@@ -57,7 +69,27 @@ def ensure_spheres():
             frappe.get_doc({"doctype": "Sphere Of Activity", "sphere_name": value}).insert(ignore_permissions=True)
 
 
-# Поля для бази клієнтів (етап міграції з Google-таблиць, див. Migration Octools.md).
+# Рекламні канали, з яких прийшов клієнт (випадаючий список у картці клієнта).
+AD_CHANNEL_VALUES = [
+    "База",
+    "База 2024",
+    "OLX",
+    "Facebook",
+    "cmt.okt.in.ua",
+    "okt.in.ua - seo",
+    "Рекомендація",
+    "okt.in.ua - fb",
+    "armoth.okt.in.ua",
+    "PROM.UA",
+    "Google maps",
+    "rozetka",
+    "instagram",
+    "okt.in.ua - google ads",
+    "ekatalog",
+    "hotline",
+]
+
+# Поля для бази клієнтів (етап міграції з Google-таблиць, див. Migration Oktools.md).
 CUSTOMER_CUSTOM_FIELDS = [
     {
         "fieldname": "birthday",
@@ -83,6 +115,15 @@ CUSTOMER_CUSTOM_FIELDS = [
         "insert_after": "territory",
     },
     {
+        # Рекламний канал, з якого прийшов клієнт (випадаючий список AD_CHANNEL_VALUES).
+        "fieldname": "ad_channel",
+        "label": "Рекламний канал",
+        "fieldtype": "Select",
+        "options": "\n".join(AD_CHANNEL_VALUES),
+        # Вкладка «Details», після дати знайомства.
+        "insert_after": "acquired_date",
+    },
+    {
         # Менеджери клієнта: рівноправні, кілька. Видимість для SAS Sales Manager — customer_assignment.py.
         "fieldname": "managers",
         "label": "Менеджери клієнта",
@@ -92,12 +133,30 @@ CUSTOMER_CUSTOM_FIELDS = [
     },
 ]
 
+# День народження — на рівні контакту (рішення 2026-12-10). Поле Customer.birthday лишається як legacy.
+CONTACT_CUSTOM_FIELDS = [
+    {
+        "fieldname": "birthday",
+        "label": "День народження",
+        "fieldtype": "Date",
+        "insert_after": "last_name",
+    },
+]
+
 # ERPNext ховає mobile_no/email_id і секцію «Primary Address and Contact».
 # Показуємо їх, щоб телефон і email були видні в картці клієнта.
 CUSTOMER_PROPERTY_SETTERS = [
     ("primary_address_and_contact_detail", "hidden", "0", "Check"),
     ("mobile_no", "hidden", "0", "Check"),
     ("email_id", "hidden", "0", "Check"),
+    # Customer.birthday — legacy: значення перенесено в контакт (patches/v0_1/birthday_to_contact.py). Не редагуємо.
+    ("birthday", "read_only", "1", "Check"),
+    ("birthday", "label", "День народження (застаріле, див. контакт)", "Data"),
+    # Рк і дата знайомства — персональні (рядок Customer Manager). На Customer лишаються legacy, не редагуються.
+    ("ad_channel", "read_only", "1", "Check"),
+    ("ad_channel", "label", "Рекламний канал (застаріле, див. менеджера)", "Data"),
+    ("acquired_date", "read_only", "1", "Check"),
+    ("acquired_date", "label", "Дата знайомства (застаріле, див. менеджера)", "Data"),
 ]
 
 # Пошук клієнта (форма замовлення / ручне створення) за телефоном і ЄДРПОУ/ІПН.
@@ -128,6 +187,45 @@ def ensure_customer_base():
     if frappe.db.get_value("DocType", "Customer", "search_fields") != CUSTOMER_SEARCH_FIELDS:
         frappe.db.set_value("DocType", "Customer", "search_fields", CUSTOMER_SEARCH_FIELDS)
         frappe.clear_cache(doctype="Customer")
+
+
+def _select(values):
+    # Перший порожній рядок — щоб поле можна було залишити порожнім.
+    return "\n" + "\n".join(values)
+
+
+# Персональні поля рядка клієнта–менеджера (TZ-01 §2.2). Рядок Customer Manager замінює CRM Lead.
+CUSTOMER_MANAGER_CUSTOM_FIELDS = [
+    {"fieldname": "ad_channel", "label": "Рекламний канал", "fieldtype": "Select", "options": _select(AD_CHANNEL_VALUES), "insert_after": "user"},
+    {"fieldname": "acquired_date", "label": "Дата знайомства", "fieldtype": "Date", "insert_after": "ad_channel"},
+    {"fieldname": "acquired_note", "label": "Знайомство (текст)", "fieldtype": "Small Text", "insert_after": "acquired_date"},
+    {"fieldname": "client_type", "label": "Тип клієнта", "fieldtype": "Select", "options": _select(CLIENT_TYPE_VALUES), "insert_after": "acquired_note"},
+    {"fieldname": "abc", "label": "ABC", "fieldtype": "Data", "insert_after": "client_type"},
+    {"fieldname": "ltv", "label": "LTV", "fieldtype": "Currency", "insert_after": "abc"},
+    {"fieldname": "retention", "label": "Retention (покупок)", "fieldtype": "Int", "insert_after": "ltv"},
+    {"fieldname": "last_purchase_date", "label": "Остання покупка", "fieldtype": "Date", "insert_after": "retention"},
+    {"fieldname": "cluster", "label": "Кластер", "fieldtype": "Select", "options": _select(CLUSTER_VALUES), "read_only": 1, "insert_after": "last_purchase_date"},
+    {"fieldname": "customer_journey", "label": "Customer Journey", "fieldtype": "Select", "options": _select(CUSTOMER_JOURNEY_VALUES), "insert_after": "cluster"},
+    {"fieldname": "funnel_stage", "label": "Воронка", "fieldtype": "Select", "options": _select(FUNNEL_VALUES), "insert_after": "customer_journey"},
+    {"fieldname": "competitor", "label": "Конкурент", "fieldtype": "Select", "options": _select(COMPETITOR_VALUES), "insert_after": "funnel_stage"},
+    {"fieldname": "last_contact_date", "label": "Останній контакт", "fieldtype": "Date", "read_only": 1, "insert_after": "competitor"},
+    {"fieldname": "next_call_date", "label": "Завдання (дата дзвінка)", "fieldtype": "Date", "insert_after": "last_contact_date"},
+    {"fieldname": "removal_reason", "label": "Причина зняття", "fieldtype": "Select", "options": _select(REMOVAL_REASONS), "insert_after": "next_call_date"},
+]
+
+
+def ensure_customer_manager_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields({"Customer Manager": CUSTOMER_MANAGER_CUSTOM_FIELDS}, ignore_validate=True)
+    frappe.clear_cache(doctype="Customer Manager")
+
+
+def ensure_contact_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields({"Contact": CONTACT_CUSTOM_FIELDS}, ignore_validate=True)
+    frappe.clear_cache(doctype="Contact")
 
 
 def ensure_roles():

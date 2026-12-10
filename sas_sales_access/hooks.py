@@ -15,12 +15,18 @@ required_apps = ["erpnext"]
 after_install = "sas_sales_access.install.after_install"
 after_migrate = ["sas_sales_access.install.after_migrate"]
 
+# Кнопки обдзвону в картці клієнта (TZ-01 §6.4): див. public/js/customer.js.
+doctype_js = {"Customer": "public/js/customer.js"}
+
 # Фільтр списку клієнтів: менеджер бачить лише тих, кому призначений (customer_assignment.py).
+# Історія дзвінків: менеджер бачить тільки свої записи, адмін — усі (call_workflow.py, TZ-01 T07).
 permission_query_conditions = {
     "Customer": "sas_sales_access.customer_assignment.customer_conditions",
+    "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_conditions",
 }
 
 # Перевірка доступу до картки клієнта (відкриття за посиланням, API).
 has_permission = {
     "Customer": "sas_sales_access.customer_assignment.has_customer_permission",
+    "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_has_permission",
 }

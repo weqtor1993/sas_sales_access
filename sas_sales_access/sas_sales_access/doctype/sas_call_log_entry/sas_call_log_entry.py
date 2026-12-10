@@ -1,0 +1,16 @@
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import now_datetime
+
+from sas_sales_access.dictionaries import CALL_RESULTS
+
+
+class SASCallLogEntry(Document):
+    def validate(self):
+        if self.result not in CALL_RESULTS:
+            frappe.throw(_("Невідомий результат дзвінка: {0}").format(self.result))
+        if not self.author:
+            self.author = frappe.session.user
+        if not self.created_at:
+            self.created_at = now_datetime()
