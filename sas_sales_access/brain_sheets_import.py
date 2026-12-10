@@ -136,7 +136,6 @@ def _create_customer(c):
             "customer_type": CUSTOMER_TYPE_BY_GROUP[group],
             "territory": TERRITORY,
             "tax_id": (c.get("tax_id") or "").strip() or None,
-            "birthday": _to_iso(c.get("birthday")),
             "acquired_date": _to_iso(c.get("acquired_date")),
             "sphere": [{"sphere": v} for v in _lines(c.get("sphere"))],
         }

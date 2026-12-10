@@ -23,8 +23,9 @@ class TestCustomerLayout(IntegrationTestCase):
         order = [
             "overview_tab", "ov_sec_1", "customer_name", "ov_col_1", "acquired_date",
             "ov_sec_2", "customer_primary_contact", "mobile_no", "email_id",
-            "ov_sec_3", "call_fields_html", "ov_col_2", "sphere",
+            "ov_sec_3", "call_fields_html", "call_funnel_html", "call_competitor_html", "sphere",
             "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html",
+            "ov_sec_6", "call_task_html",
             "ov_sec_5", "overview_html",
             "section_break_hwkr", "default_currency", "loyalty_points_tab", "loyalty_program_tier",
             "managers_tab",
@@ -54,7 +55,7 @@ class TestCustomerLayout(IntegrationTestCase):
     def test_details_keeps_fields_not_moved(self):
         names = self._names()
         details = self._pos(names, "details_tab")
-        for field in ["naming_series", "gender", "birthday", "ad_channel", "image"]:
+        for field in ["naming_series", "gender", "image"]:
             self.assertGreater(self._pos(names, field), details, field)
 
     def test_overview_order_is_idempotent(self):

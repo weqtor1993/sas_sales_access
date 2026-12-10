@@ -51,13 +51,15 @@ ADDRESS_CONTACT_FIELDS = [
 OVERVIEW_LAYOUT = [
     # Блок 1: дві колонки. Ліворуч назва, тип, група; праворуч територія, псевдонім, дата знайомства.
     "ov_sec_1", "customer_name", "customer_type", "customer_group", "ov_col_1",
-    "territory", "alias", "acquired_date",
+    "territory", "alias", "acquired_date", "call_ad_channel_html",
     # Блок 2: адреса та контакти (ERPNext, перенесено з вкладки «Address & Contact»).
     "ov_sec_2", *ADDRESS_CONTACT_FIELDS,
-    # Блок 3: дві колонки. Ліворуч статус дзвінка (CJ, воронка, конкурент); праворуч сфера діяльності.
-    "ov_sec_3", "call_fields_html", "ov_col_2", "sphere",
-    # Блок 4: дві колонки. Ліворуч історія; праворуч резюме і завдання.
+    # Блок 3 (TZ-04 v1.5): без колонок. CJ, воронка, конкурент — кожне окремим рядком на всю ширину; далі сфера.
+    "ov_sec_3", "call_fields_html", "call_funnel_html", "call_competitor_html", "sphere",
+    # Блок 4: дві колонки. Ліворуч історія; праворуч резюме (TZ-04 v1.5).
     "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html",
+    # Блок 4б: завдання (наступний дзвінок) — окремий блок на всю ширину (TZ-04 v1.5).
+    "ov_sec_6", "call_task_html",
     # Блок 5: активності (огляд продажів ERPNext).
     "ov_sec_5", "overview_html",
     # Блок 5: значення за замовчуванням (ERPNext, Деталі → Огляд).
@@ -65,6 +67,8 @@ OVERVIEW_LAYOUT = [
     "default_price_list", "payment_terms",
     # Блок 6: бали лояльності (ERPNext, Деталі → Огляд).
     "loyalty_points_tab", "loyalty_program", "column_break_54", "loyalty_program_tier",
+    # Колонка блоку 3 більше не потрібна: приховано, щоб не ділила блоки навпіл (TZ-04 v1.5).
+    "ov_col_2",
 ]
 # Вкладка «По менеджерах»: таблиця «Менеджери клієнта» — на початку (власник).
 MANAGERS_LAYOUT = ["managers_tab", "managers", "managers_by_manager"]
@@ -186,18 +190,11 @@ AD_CHANNEL_VALUES = [
 # Поля для бази клієнтів (етап міграції з Google-таблиць, див. Migration Oktools.md).
 CUSTOMER_CUSTOM_FIELDS = [
     {
-        "fieldname": "birthday",
-        "label": "День народження",
-        "fieldtype": "Date",
-        # Вкладка «Details», після сфери діяльності.
-        "insert_after": "sphere",
-    },
-    {
         # Дата знайомства («Дата створення» в Brain): від неї рахується LTV клієнта.
         "fieldname": "acquired_date",
         "label": "Дата знайомства",
         "fieldtype": "Date",
-        "insert_after": "birthday",
+        "insert_after": "sphere",
     },
     {
         # Сфера діяльності клієнта: множинний вибір з довідника «Sphere Of Activity».
@@ -208,20 +205,30 @@ CUSTOMER_CUSTOM_FIELDS = [
         # Вкладка «Details» (поруч із групою і територією), не «Tax».
         "insert_after": "territory",
     },
-    {
-        # Рекламний канал, з якого прийшов клієнт (випадаючий список AD_CHANNEL_VALUES).
-        "fieldname": "ad_channel",
-        "label": "Рекламний канал",
-        "fieldtype": "Select",
-        "options": "\n".join(AD_CHANNEL_VALUES),
-        # Вкладка «Details», після дати знайомства.
-        "insert_after": "acquired_date",
-    },
     # Розкладка «Огляду» (TZ-04 v1.3). Порядок полів задає OVERVIEW_LAYOUT (field_order), тут лише створення полів.
     {
-        # Статус дзвінка: CJ, воронка, конкурент — блок 2, рендер у public/js/customer.js.
+        # Рекламний канал менеджера (персональний, рядок Customer Manager) — блок 1, права колонка (TZ-04 v1.5).
+        "fieldname": "call_ad_channel_html",
+        "label": "Рекламний канал",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
+    },
+    # Статуси дзвінка — блок 3, кожен окремим полем на всю ширину; рендер у public/js/customer.js (TZ-04 v1.5).
+    {
         "fieldname": "call_fields_html",
-        "label": "Статус дзвінка",
+        "label": "Customer Journey",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
+    },
+    {
+        "fieldname": "call_funnel_html",
+        "label": "Воронка",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
+    },
+    {
+        "fieldname": "call_competitor_html",
+        "label": "Конкурент",
         "fieldtype": "HTML",
         "insert_after": "overview_tab",
     },
@@ -233,9 +240,16 @@ CUSTOMER_CUSTOM_FIELDS = [
         "insert_after": "overview_tab",
     },
     {
-        # Резюме (швидкі фрази) і завдання — блок 3, права колонка.
+        # Резюме (швидкі фрази) — блок 4, права колонка. «Зберегти» — у блоці завдання.
         "fieldname": "call_block_html",
-        "label": "Записати дзвінок",
+        "label": "Резюме дзвінка",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
+    },
+    {
+        # Завдання (наступний дзвінок) і «Зберегти» — окремий блок 4б, на всю ширину.
+        "fieldname": "call_task_html",
+        "label": "Завдання (наступний дзвінок)",
         "fieldtype": "HTML",
         "insert_after": "overview_tab",
     },
@@ -245,8 +259,9 @@ CUSTOMER_CUSTOM_FIELDS = [
     {"fieldname": "ov_sec_3", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_sec_4", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_sec_5", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_sec_6", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_col_1", "fieldtype": "Column Break", "insert_after": "overview_tab"},
-    {"fieldname": "ov_col_2", "fieldtype": "Column Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_col_2", "fieldtype": "Column Break", "insert_after": "overview_tab", "hidden": 1},
     {"fieldname": "ov_col_3", "fieldtype": "Column Break", "insert_after": "overview_tab"},
     {
         # Вкладка «По менеджерах» (TZ-04 R-9): тільки System Manager, другою за порядком.
@@ -290,12 +305,6 @@ CUSTOMER_PROPERTY_SETTERS = [
     ("primary_address_and_contact_detail", "hidden", "0", "Check"),
     ("mobile_no", "hidden", "0", "Check"),
     ("email_id", "hidden", "0", "Check"),
-    # Customer.birthday — legacy: значення перенесено в контакт (patches/v0_1/birthday_to_contact.py). Не редагуємо.
-    ("birthday", "read_only", "1", "Check"),
-    ("birthday", "label", "День народження (застаріле, див. контакт)", "Data"),
-    # Рк і дата знайомства — персональні (рядок Customer Manager). На Customer лишаються legacy, не редагуються.
-    ("ad_channel", "read_only", "1", "Check"),
-    ("ad_channel", "label", "Рекламний канал (застаріле, див. менеджера)", "Data"),
     ("acquired_date", "read_only", "1", "Check"),
     ("acquired_date", "label", "Дата знайомства (застаріле, див. менеджера)", "Data"),
     # «Менеджер клієнта» (account_manager) — дублює «Менеджери клієнта». Приховано, дані не видаляємо (TZ-04 v1.2).

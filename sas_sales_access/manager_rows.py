@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 
 from .call_workflow import is_admin, refresh_cluster
-from .install import CUSTOMER_MANAGER_CUSTOM_FIELDS
+from .install import AD_CHANNEL_VALUES, CUSTOMER_MANAGER_CUSTOM_FIELDS
 
 ROW_DOCTYPE = "Customer Manager"
 PERSONAL_FIELDS = tuple(f["fieldname"] for f in CUSTOMER_MANAGER_CUSTOM_FIELDS)
@@ -89,3 +89,19 @@ def update_manager_row(row, field, value=None):
     doc.save()
     refresh_cluster(row)  # кластер залежить від ABC, retention, покупки і CJ
     return {"row": row, "field": field, "value": frappe.db.get_value(ROW_DOCTYPE, row, field)}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_my_ad_channel(customer, value=None):
+    """Менеджер вводить рекламний канал зі свого рядка клієнта (TZ-04 v1.5). Інші рядки не змінюються."""
+    doc = frappe.get_doc("Customer", customer)
+    doc.check_permission("read")
+    me = frappe.session.user
+    row = next((r for r in doc.get("managers") or [] if r.user == me), None)
+    if not row:
+        frappe.throw(_("Клієнт не призначений вам."), frappe.PermissionError)
+    if value not in ("", None) and value not in AD_CHANNEL_VALUES:
+        frappe.throw(_("Невідомий рекламний канал: {0}").format(value))
+    row.ad_channel = value or None
+    doc.save()
+    return {"ad_channel": row.ad_channel}

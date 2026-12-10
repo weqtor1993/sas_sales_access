@@ -12,10 +12,12 @@ frappe.provide("sas.calls");
 	};
 	// Швидкі дати завдання (TZ-04 §3): [підпис, місяців, днів].
 	const DATE_PRESETS = [
-		[__("+7 днів"), 0, 7],
-		[__("+1 міс"), 1, 0],
-		[__("+3 міс"), 3, 0],
-		[__("+6 міс"), 6, 0],
+		[__("завтра"), () => frappe.datetime.add_days(frappe.datetime.get_today(), 1)],
+		[__("+7 днів"), () => preset_date(0, 7)],
+		[__("наступний понеділок"), () => next_monday()],
+		[__("+1 міс"), () => preset_date(1, 0)],
+		[__("+3 міс"), () => preset_date(3, 0)],
+		[__("+6 міс"), () => preset_date(6, 0)],
 	];
 	// Швидкі фрази для резюме (TZ-04 v1.3): натискання вставляє текст у поле. Персональні: кожен менеджер
 	// має свій список у налаштуваннях користувача (frappe.model.user_settings), «+ Своє» його доповнює.
@@ -38,6 +40,14 @@ frappe.provide("sas.calls");
 		let d = frappe.datetime.add_months(frappe.datetime.get_today(), months || 0);
 		return frappe.datetime.add_days(d, days || 0);
 	}
+
+	// Наступний понеділок строго після сьогодні (якщо сьогодні понеділок — через тиждень).
+	function next_monday() {
+		const today = frappe.datetime.get_today();
+		const weekday = frappe.datetime.str_to_obj(today).getDay(); // 0 — неділя, 1 — понеділок
+		return frappe.datetime.add_days(today, ((8 - weekday) % 7) || 7);
+	}
+
 
 	function is_admin() {
 		return frappe.user.has_role("System Manager");
@@ -96,41 +106,48 @@ frappe.provide("sas.calls");
 		});
 	}
 
-	// Вставляє фразу в резюме: до наявного тексту через пробіл.
-	function insert_phrase(group, phrase) {
-		const current = (group.get_value("text") || "").trim();
-		group.set_value("text", current ? `${current} ${phrase}` : phrase);
+	// Натискання швидкої фрази замінює текст у резюме фразою з кнопки.
+	function set_phrase(group, phrase) {
+		group.set_value("text", phrase);
 	}
 
-	// Блок 2 (статус: CJ, воронка, конкурент) і блок 3 (резюме, завдання) — один стан полів і кнопок.
+	// Блок «Статус дзвінка» (CJ, воронка, конкурент), блок «Резюме» і блок «Завдання» — один стан полів і кнопок.
 	function render_call_forms(frm) {
-		const status_field = frm.get_field("call_fields_html");
-		const block_field = frm.get_field("call_block_html");
-		if (!status_field || !block_field || frm.is_new()) return;
+		const status_fields = ["call_fields_html", "call_funnel_html", "call_competitor_html"].map((name) => frm.get_field(name));
+		const resume_field = frm.get_field("call_block_html");
+		const task_field = frm.get_field("call_task_html");
+		if (status_fields.some((f) => !f) || !resume_field || !task_field || frm.is_new()) return;
 		load_dicts((d) => {
 			const own_row = has_own_row(frm);
-			const status = $("<div></div>");
-			status_field.$wrapper.empty().append(status);
-			const wrap = $(`<div class="sas-call-block"></div>`);
-			block_field.$wrapper.empty().append(wrap);
+			status_fields.forEach((f) => f.$wrapper.empty());
+			const resume_wrap = $(`<div class="sas-call-block"></div>`);
+			resume_field.$wrapper.empty().append(resume_wrap);
+			const task_wrap = $(`<div class="sas-call-block"></div>`);
+			task_field.$wrapper.empty().append(task_wrap);
 
 			const groups = [];
+			// Кожен статус — окремий HTML-блок на всю ширину «Огляду» (підпис — label самого поля).
 			if (own_row) {
-				const journey = new frappe.ui.FieldGroup({
-					parent: status,
-					fields: [
-						{ fieldname: "customer_journey", label: __("Customer Journey"), fieldtype: "Select", options: [""].concat(d.journey) },
-						{ fieldname: "funnel_stage", label: __("Воронка"), fieldtype: "Select", options: [""].concat(d.funnel) },
-						{ fieldname: "competitor", label: __("Конкурент"), fieldtype: "Select", options: [""].concat(d.competitors) },
-					],
+				[
+					[status_fields[0], "customer_journey", __("Customer Journey"), d.journey],
+					[status_fields[1], "funnel_stage", __("Воронка"), d.funnel],
+					[status_fields[2], "competitor", __("Конкурент"), d.competitors],
+				].forEach(([field, fieldname, label, options]) => {
+					const group = new frappe.ui.FieldGroup({
+						parent: $("<div></div>").appendTo(field.$wrapper),
+						fields: [{ fieldname: fieldname, label: label, fieldtype: "Select", options: [""].concat(options) }],
+					});
+					group.make();
+					// Нативне правило Frappe обмежує select 50% ширини колонки. Перевизначаємо inline лише для цього поля.
+					const control = group.fields_dict[fieldname].$wrapper;
+					control.css("max-width", "100%").find(".input-max-width").addBack(".input-max-width").css("max-width", "100%");
+					groups.push(group);
 				});
-				journey.make();
-				groups.push(journey);
 			} else {
-				status.append(`<div class="text-muted small">${esc(__("Клієнт не призначений вам: запис історії без зміни статусу і черги."))}</div>`);
+				status_fields[0].$wrapper.append(`<div class="text-muted small">${esc(__("Клієнт не призначений вам: запис історії без зміни статусу і черги."))}</div>`);
 			}
 
-			const resume_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(wrap);
+			const resume_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(resume_wrap);
 			const text_group = new frappe.ui.FieldGroup({
 				parent: $("<div></div>").appendTo(resume_box),
 				fields: [{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") }],
@@ -144,7 +161,7 @@ frappe.provide("sas.calls");
 			resume_phrases().forEach((phrase) => {
 				$(`<button class="btn btn-default btn-xs mr-1 mb-1">${esc(phrase)}</button>`)
 					.appendTo(phrases)
-					.on("click", () => insert_phrase(text_group, phrase));
+					.on("click", () => set_phrase(text_group, phrase));
 			});
 			$(`<button class="btn btn-default btn-xs mb-1">${esc(__("+ Своє"))}</button>`)
 				.appendTo(phrases)
@@ -156,21 +173,8 @@ frappe.provide("sas.calls");
 					),
 				);
 
-			// Записати результат без розмови (TZ-01 §6.4): запис без тексту. Дата — з блоку «Завдання», якщо є.
-			const quick = $(`<div class="mt-2"></div>`).appendTo(resume_box);
-			quick.append(`<span class="text-muted small mr-2">${esc(__("Записати без розмови:"))}</span>`);
-			(d.quick_results || []).forEach((result) => {
-				$(`<button class="btn btn-default btn-sm mr-1 mb-1">${esc(QUICK_LABELS[result] || result)}</button>`)
-					.appendTo(quick)
-					.on("click", () => {
-						const values = collect(groups);
-						if (!values) return; // get_values уже показав, яке поле порожнє
-						submit_call(frm, values, result, null);
-					});
-			});
-
 			if (own_row) {
-				const task_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(wrap);
+				const task_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(task_wrap);
 				const date_group = new frappe.ui.FieldGroup({
 					parent: $("<div></div>").appendTo(task_box),
 					fields: [{ fieldname: "next_call_date", label: __("Завдання (наступний дзвінок)"), fieldtype: "Date", reqd: 1 }],
@@ -179,14 +183,15 @@ frappe.provide("sas.calls");
 				groups.push(date_group);
 				const presets = $(`<div class="mt-2"></div>`).appendTo(task_box);
 				presets.append(`<span class="text-muted small mr-2">${esc(__("Швидше завдання:"))}</span>`);
-				DATE_PRESETS.forEach(([label, months, days]) => {
+				DATE_PRESETS.forEach(([label, compute]) => {
 					$(`<button class="btn btn-default btn-xs mr-1">${esc(label)}</button>`)
 						.appendTo(presets)
-						.on("click", () => date_group.set_value("next_call_date", preset_date(months, days)));
+						.on("click", () => date_group.set_value("next_call_date", compute()));
 				});
 			}
 
-			const actions = $(`<div class="text-right"></div>`).appendTo(wrap);
+			// «Зберегти» — внизу блоку «Завдання» (або «Резюме», якщо завдання немає): зберігає обидва блоки разом.
+			const actions = $(`<div class="text-right"></div>`).appendTo(own_row ? task_wrap : resume_wrap);
 			$(`<button class="btn btn-primary btn-sm">${esc(__("Зберегти"))}</button>`)
 				.appendTo(actions)
 				.on("click", () => {
@@ -194,6 +199,47 @@ frappe.provide("sas.calls");
 					if (!values) return;
 					submit_call(frm, values, "розмова", values.text);
 				});
+		});
+	}
+
+	// Рекламний канал — персональний: вводить менеджер у своєму рядку «Менеджери клієнта» (TZ-04 v1.5).
+	// Поле на Customer приховано; значення зберігає set_my_ad_channel, інші рядки не змінюються.
+	function render_ad_channel(frm) {
+		const field = frm.get_field("call_ad_channel_html");
+		if (!field || frm.is_new()) return;
+		const own = (frm.doc.managers || []).find((r) => r.user === frappe.session.user);
+		if (!own) {
+			field.$wrapper.html(`<div class="text-muted small">${esc(__("Рекламний канал вводить менеджер, якому призначено клієнта."))}</div>`);
+			return;
+		}
+		frappe.model.with_doctype("Customer Manager", () => {
+			const df = frappe.get_meta("Customer Manager").fields.find((f) => f.fieldname === "ad_channel");
+			const group = new frappe.ui.FieldGroup({
+				parent: $("<div></div>").appendTo(field.$wrapper.empty()),
+				fields: [
+					{
+						fieldname: "ad_channel",
+						label: __("Рекламний канал"),
+						fieldtype: "Select",
+						options: df.options,
+					},
+				],
+			});
+			group.make();
+			// Значення ставимо до підключення обробника: set_values інакше запускає збереження і цикл перезавантажень.
+			group.set_values({ ad_channel: own.ad_channel || "" });
+			group.fields_dict.ad_channel.$input.on("change", function () {
+				const value = $(this).val() || null;
+				if (value === (own.ad_channel || null)) return; // без змін — не зберігаємо (запобіжник від циклу)
+				frappe.call({
+					method: "sas_sales_access.manager_rows.set_my_ad_channel",
+					args: { customer: frm.doc.name, value: value },
+					callback() {
+						frm.reload_doc();
+						frappe.show_alert({ message: __("Збережено"), indicator: "green" }, 2);
+					},
+				});
+			});
 		});
 	}
 
@@ -483,6 +529,7 @@ frappe.provide("sas.calls");
 			}
 			render_call_history_block(frm);
 			render_call_forms(frm);
+			render_ad_channel(frm);
 			render_managers_tab(frm);
 		},
 	});
