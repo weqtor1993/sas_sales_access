@@ -9,6 +9,7 @@ def execute(filters=None):
     columns = [
         {"label": _("Клієнт"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 150},
         {"label": _("ПІБ / назва"), "fieldname": "customer_name", "fieldtype": "Data", "width": 240},
+        {"label": _("Телефон"), "fieldname": "phone", "fieldtype": "Data", "width": 130},
         {"label": _("Менеджер"), "fieldname": "manager", "fieldtype": "Link", "options": "User", "width": 180},
         {"label": _("Завдання"), "fieldname": "next_call_date", "fieldtype": "Date", "width": 100},
         {"label": _("Customer Journey"), "fieldname": "customer_journey", "fieldtype": "Data", "width": 110},

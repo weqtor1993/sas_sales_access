@@ -268,8 +268,8 @@ def get_queue(manager=None, today=None, limit=200):
         params["manager"] = manager
     return frappe.db.sql(
         f"""
-        select cm.name as row, cm.parent as customer, c.customer_name, cm.user as manager,
-               cm.next_call_date, cm.customer_journey, cm.funnel_stage, cm.competitor,
+        select cm.name as row, cm.parent as customer, c.customer_name, c.mobile_no as phone,
+               cm.user as manager, cm.next_call_date, cm.customer_journey, cm.funnel_stage, cm.competitor,
                cm.cluster, cm.abc, cm.last_contact_date, cm.removal_reason, cm.last_purchase_date
         from `tabCustomer Manager` cm
         join `tabCustomer` c on c.name = cm.parent
@@ -289,6 +289,43 @@ def get_queue(manager=None, today=None, limit=200):
 @frappe.whitelist()
 def get_my_queue(limit=200):
     return get_queue(limit=limit)
+
+
+QUEUE_EDITABLE_FIELDS = ("next_call_date", "competitor")
+
+
+@frappe.whitelist(methods=["POST"])
+def set_queue_field(row, field, value=None):
+    """Inline-редагування в таблиці «Продзвін» (TZ-01 §6.2): лише «завдання» і «конкурент».
+
+    Інші поля — тільки через форму дзвінка / зняття, щоб не обходити логіку.
+    Очистити «завдання» тут не можна: зняття з продзвону — тільки через форму (TZ-01 §4.4).
+    """
+    if field not in QUEUE_EDITABLE_FIELDS:
+        frappe.throw(_("Поле «{0}» не редагується в таблиці.").format(field))
+
+    owner = frappe.db.get_value(ROW_DOCTYPE, row, ["parent", "user"], as_dict=True)
+    if not owner:
+        frappe.throw(_("Рядок клієнта не знайдено."), frappe.DoesNotExistError)
+    if not is_admin() and owner.user != frappe.session.user:
+        frappe.throw(_("Це не ваш рядок клієнта."), frappe.PermissionError)
+
+    if field == "next_call_date":
+        if not value:
+            frappe.throw(_("Завдання не можна очистити в таблиці. Зніміть клієнта з продзвону через форму."))
+        next_date = getdate(value)
+        if next_date < _today():
+            frappe.throw(_("Дата наступного дзвінка не може бути в минулому."))
+        new_value = next_date
+    else:
+        new_value = (value or "").strip() or None
+        if new_value:
+            allowed = competitors_for_spheres(_customer_spheres(owner.parent))
+            if new_value not in allowed:
+                frappe.throw(_("Конкурент «{0}» не належить до сфер цього клієнта").format(new_value))
+
+    frappe.db.set_value(ROW_DOCTYPE, row, field, new_value, update_modified=False)
+    return {"row": row, "field": field, "value": str(new_value) if new_value else None}
 
 
 # ---- довідники для форм (UI бере їх звідси, не дублює в JS) ----
