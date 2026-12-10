@@ -181,6 +181,16 @@ AD_CHANNEL_VALUES = [
 # Поля для бази клієнтів (етап міграції з Google-таблиць, див. Migration Oktools.md).
 CUSTOMER_CUSTOM_FIELDS = [
     {
+        # Спільне поле (не персональне). Легасі: значення перенесено в Contact.birthday (patches/v0_1/birthday_to_contact).
+        # Дані не видаляємо; на картці приховано (рішення 2026-12-10).
+        "fieldname": "birthday",
+        "label": "День народження (застаріле, див. контакт)",
+        "fieldtype": "Date",
+        "hidden": 1,
+        "read_only": 1,
+        "insert_after": "sphere",
+    },
+    {
         # Дата знайомства («Дата створення» в Brain): від неї рахується LTV клієнта.
         "fieldname": "acquired_date",
         "label": "Дата знайомства",
