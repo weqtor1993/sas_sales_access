@@ -287,39 +287,120 @@ frappe.provide("sas.calls");
 		["removal_reason", "Причина зняття"],
 	];
 
-	function cell_text(row, col) {
-		const value = row[col[0]];
-		if (value === null || value === undefined || value === "") return "";
-		return col[2] === "date" ? frappe.datetime.str_to_user(value) : String(value);
+	// Поле рядка Customer Manager: тип і варіанти беремо з метаданих, щоб не дублювати списки в JS.
+	// cluster — за формулою, тільки читання (TZ-04 R-11).
+	const READ_ONLY_FIELDS = ["cluster"];
+
+	function with_row_meta(callback) {
+		frappe.model.with_doctype("Customer Manager", () => callback(frappe.get_meta("Customer Manager")));
 	}
 
-	// Транспонована таблиця: зліва назви полів, далі по стовпцю на менеджера (TZ-04 R-9).
+	function cell_html(df, row, value) {
+		if (READ_ONLY_FIELDS.includes(df.fieldname)) return esc(value == null ? "" : value);
+		const attrs = `class="sas-mgr-edit form-control input-xs" data-row="${esc(row.name)}" data-field="${esc(df.fieldname)}"`;
+		const current = value == null ? "" : value;
+		if (df.fieldtype === "Select") {
+			const options = (df.options || "").split("\n").map((o) => `<option value="${esc(o)}"${o === String(current) ? " selected" : ""}>${esc(o)}</option>`);
+			return `<select ${attrs}>${options.join("")}</select>`;
+		}
+		if (df.fieldtype === "Small Text") return `<textarea rows="2" ${attrs}>${esc(current)}</textarea>`;
+		if (df.fieldtype === "Date") return `<input type="date" ${attrs} value="${esc(current)}">`;
+		if (["Int", "Float", "Currency"].includes(df.fieldtype)) return `<input type="number" step="any" ${attrs} value="${esc(current)}">`;
+		return `<input type="text" ${attrs} value="${esc(current)}">`;
+	}
+
+	let mgr_frm = null; // форма, для якої показано вкладку (делегований обробник зберігає в неї)
+
+	// Вкладка «По менеджерах» (TZ-04 R-9, R-11): адмін бачить і міняє персональні поля кожного менеджера.
 	function render_managers_tab(frm) {
 		if (!is_admin()) return;
 		const field = frm.get_field("managers_by_manager");
 		if (!field) return;
-		frappe.call({
-			method: "sas_sales_access.manager_rows.get_manager_rows",
-			args: { customer: frm.doc.name },
-			callback(r) {
-				const rows = r.message || [];
-				let html = `<p class="text-muted small">${esc(__("Тільки читання: значення змінюють через дзвінок, зняття і погодження УВ."))}</p>`;
-				if (!rows.length) {
-					html += `<p>${esc(__("Клієнт ще не призначений менеджерам."))}</p>`;
-				} else {
-					const head = `<tr><th>${esc(__("Поле"))}</th>` + rows.map((row) => `<th>${esc(row.user)}</th>`).join("") + "</tr>";
-					const body = MANAGER_COLUMNS.filter((c) => c[0] !== "user")
-						.map((c) => `<tr><td><b>${esc(__(c[1]))}</b></td>` + rows.map((row) => `<td>${esc(cell_text(row, c))}</td>`).join("") + "</tr>")
-						.join("");
-					html += `<div class="table-responsive"><table class="table table-bordered table-sm"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
-				}
-				field.$wrapper.html(html);
-				// Історія останнім блоком (TZ-04 T07): 5 записів, «Показати ще».
-				const holder = $("<div class=\"mt-3\"></div>").appendTo(field.$wrapper);
-				render_history(holder, frm.doc.name);
-			},
+		mgr_frm = frm;
+		with_row_meta((meta) => {
+			load_dicts((d) => {
+				frappe.call({
+					method: "sas_sales_access.manager_rows.get_manager_rows",
+					args: { customer: frm.doc.name },
+					callback(r) {
+						const rows = r.message || [];
+						const note = `<p class="text-muted small">${esc(__("Адміністратор змінює будь-яке поле будь-якого менеджера: зміна зберігається одразу. Кластер рахується за формулою."))}</p>`;
+						let html = note;
+						if (!rows.length) {
+							html += `<p>${esc(__("Клієнт ще не призначений менеджерам."))}</p>`;
+						} else {
+							const head = `<tr><th>${esc(__("Поле"))}</th>` + rows.map((row) => `<th>${esc(row.user)}</th>`).join("") + "</tr>";
+							const body = MANAGER_COLUMNS.filter((c) => c[0] !== "user")
+								.map((c) => {
+									const df = meta.fields.find((f) => f.fieldname === c[0]) || { fieldname: c[0], fieldtype: "Data" };
+									const cells = rows.map((row) => `<td>${cell_html(df, row, row[c[0]])}</td>`).join("");
+									return `<tr><td><b>${esc(__(c[1]))}</b></td>${cells}</tr>`;
+								})
+								.join("");
+							html += `<div class="table-responsive"><table class="table table-bordered table-sm"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+						}
+						html += `<div id="sas-admin-note" class="mt-3"></div>`;
+						field.$wrapper.html(html);
+						render_admin_note(frm, rows, d);
+						// Історія останнім блоком (TZ-04 T07): 5 записів, «Показати ще».
+						const holder = $("<div class=\"mt-3\"></div>").appendTo(field.$wrapper);
+						render_history(holder, frm.doc.name);
+					},
+				});
+			});
 		});
 	}
+
+	// Адмін додає запис в історію від імені адміна на рядок обраного менеджера (TZ-04 R-11).
+	function render_admin_note(frm, rows, d) {
+		const box = frm.get_field("managers_by_manager").$wrapper.find("#sas-admin-note");
+		if (!rows.length) return;
+		box.append(`<div class="mb-1"><b>${esc(__("Додати запис в історію"))}</b> <span class="text-muted small">${esc(__("(від імені адміністратора, менеджер його не бачить)"))}</span></div>`);
+		const managerOptions = rows.map((r) => `<option value="${esc(r.user)}">${esc(r.user)}</option>`).join("");
+		const resultOptions = (d.results || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+		const form = $(`<div class="form-inline">
+			<select class="form-control input-sm mr-1" data-note="manager">${managerOptions}</select>
+			<select class="form-control input-sm mr-1" data-note="result">${resultOptions}</select>
+			<input type="text" class="form-control input-sm mr-1" data-note="text" placeholder="${esc(__("Резюме"))}" style="min-width:300px">
+			<button class="btn btn-default btn-sm" data-note="save">${esc(__("Додати"))}</button>
+		</div>`).appendTo(box);
+		form.find("[data-note=save]").on("click", () => {
+			frappe.call({
+				method: "sas_sales_access.call_workflow.admin_add_note",
+				args: {
+					customer: frm.doc.name,
+					manager: form.find("[data-note=manager]").val(),
+					result: form.find("[data-note=result]").val(),
+					text: form.find("[data-note=text]").val() || null,
+				},
+				freeze: true,
+				callback() {
+					frm.reload_doc();
+					frappe.show_alert({ message: __("Запис додано в історію"), indicator: "green" });
+				},
+			});
+		});
+	}
+
+	// Правка поля рядка: зберігає сервер (update_manager_row), у разі помилки — перечитати форму.
+	$(document)
+		.off("change.sas_mgr")
+		.on("change.sas_mgr", ".sas-mgr-edit", function () {
+			if (!mgr_frm) return;
+			const input = $(this);
+			frappe.call({
+				method: "sas_sales_access.manager_rows.update_manager_row",
+				args: { row: input.data("row"), field: input.data("field"), value: input.val() || null },
+				freeze: false,
+				callback() {
+					mgr_frm.reload_doc();
+					frappe.show_alert({ message: __("Збережено"), indicator: "green" }, 2);
+				},
+				error() {
+					mgr_frm.reload_doc();
+				},
+			});
+		});
 
 	frappe.ui.form.on("Customer", {
 		refresh(frm) {

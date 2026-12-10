@@ -178,20 +178,21 @@ class TestCallWorkflow(IntegrationTestCase):
         with self.assertRaises(frappe.ValidationError):
             cw.record_call(self.customer.name, "розмова")
 
-    def test_visibility_manager_sees_own_and_row_entries_only(self):
+    def test_visibility_manager_sees_only_own_entries(self):
+        # R-7 (рішення власника): менеджер бачить лише записи, які створив сам
         cw.record_call(self.customer.name, "НБ", next_call_date=self._future())
         frappe.set_user("Administrator")
-        cw._log(self.customer.name, "інше", "від адміна", manager=self.a)  # погодження по рядку менеджера
+        cw._log(self.customer.name, "інше", "від адміна", manager=self.a)  # на рядку менеджера, але від адміна
         cw._log(self.customer.name, "інше", "адмін без рядка")
         entries = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["name", "author", "manager", "text"])
-        mine = [e.name for e in entries if e.author == self.a or e.manager == self.a]
-        other = [e for e in entries if e.name not in mine]
-        self.assertEqual(len(mine), 2)
-        self.assertEqual([e.text for e in other], ["адмін без рядка"])
-        self.assertEqual(cw.call_log_conditions(self.a), f"(`tabSAS Call Log Entry`.`author` = '{self.a}' or `tabSAS Call Log Entry`.`manager` = '{self.a}')")
+        mine = [e.name for e in entries if e.author == self.a]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(len(entries) - len(mine), 2)
+        self.assertEqual(cw.call_log_conditions(self.a), f"`tabSAS Call Log Entry`.`author` = '{self.a}'")
         self.assertEqual(cw.call_log_conditions("Administrator"), "")
-        frappe.set_user(self.b)
-        self.assertFalse(cw.call_log_has_permission(frappe.get_doc("SAS Call Log Entry", mine[0]), user=self.b))
+        self.assertTrue(cw.call_log_has_permission(frappe.get_doc("SAS Call Log Entry", mine[0]), user=self.a))
+        admin_entry = [e.name for e in entries if e.author != self.a][0]
+        self.assertFalse(cw.call_log_has_permission(frappe.get_doc("SAS Call Log Entry", admin_entry), user=self.a))
 
     # ---- зняття і УВ ----
 

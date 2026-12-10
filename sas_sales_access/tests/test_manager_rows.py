@@ -1,8 +1,9 @@
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, nowdate
 
 from sas_sales_access.customer_assignment import assign_customer_to_managers
-from sas_sales_access.manager_rows import PERSONAL_FIELDS, get_manager_rows
+from sas_sales_access.manager_rows import PERSONAL_FIELDS, get_manager_rows, update_manager_row
 
 MGR_A = "sas-mr-a@example.com"
 MGR_B = "sas-mr-b@example.com"
@@ -109,3 +110,46 @@ class TestManagerRows(IntegrationTestCase):
         with self.assertRaises(frappe.PermissionError):
             doc.save()
         self.assertEqual(frappe.db.count("Customer Manager", {"parent": self.customer.name, "parenttype": "Customer"}), 2)
+
+    # ---- TZ-04 R-11: адмін редагує будь-яке поле рядка менеджера ----
+
+    def test_admin_edits_any_field_of_any_row(self):
+        frappe.set_user("Administrator")
+        b_row = _row_name(self.customer.name, self.b)
+        update_manager_row(b_row, "abc", "C")
+        update_manager_row(b_row, "retention", "7")
+        update_manager_row(b_row, "acquired_note", "знайшли на виставці")
+        row = frappe.db.get_value("Customer Manager", b_row, ["abc", "retention", "acquired_note"], as_dict=True)
+        self.assertEqual((row.abc, row.retention, row.acquired_note), ("C", 7, "знайшли на виставці"))
+
+    def test_admin_edit_refreshes_cluster(self):
+        frappe.set_user("Administrator")
+        b_row = _row_name(self.customer.name, self.b)
+        frappe.db.set_value("Customer Manager", b_row, {"retention": 0, "acquired_date": add_days(nowdate(), -30)})
+        update_manager_row(b_row, "retention", "3")
+        update_manager_row(b_row, "last_purchase_date", nowdate())
+        update_manager_row(b_row, "abc", "A")
+        self.assertEqual(frappe.db.get_value("Customer Manager", b_row, "cluster"), "1-активний")
+
+    def test_empty_value_clears_field(self):
+        frappe.set_user("Administrator")
+        b_row = _row_name(self.customer.name, self.b)
+        update_manager_row(b_row, "abc", "")
+        self.assertIsNone(frappe.db.get_value("Customer Manager", b_row, "abc"))
+
+    def test_cluster_is_not_editable(self):
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            update_manager_row(_row_name(self.customer.name, self.b), "cluster", "1-активний")
+
+    def test_invalid_choice_is_rejected(self):
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            update_manager_row(_row_name(self.customer.name, self.b), "customer_journey", "неіснуючий")
+
+    def test_manager_cannot_edit_rows(self):
+        frappe.set_user(self.a)
+        with self.assertRaises(frappe.PermissionError):
+            update_manager_row(_row_name(self.customer.name, self.a), "abc", "C")
+        frappe.set_user("Administrator")
+        self.assertEqual(frappe.db.get_value("Customer Manager", _row_name(self.customer.name, self.a), "abc"), "A")

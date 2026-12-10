@@ -402,19 +402,18 @@ def get_uv_queue(manager=None):
 # ---- видимість історії дзвінків (TZ-01 §2.3, T07) ----
 
 def call_log_conditions(user=None):
-    """Менеджер бачить записи, які зробив сам, і записи по своєму рядку (напр., погодження адміном)."""
+    """Менеджер бачить лише записи, які зробив сам (TZ-04 R-7, рішення власника 2026-12-10)."""
     user = user or frappe.session.user
     if is_admin(user):
         return ""
-    escaped = frappe.db.escape(user)
-    return f"(`tab{LOG_DOCTYPE}`.`author` = {escaped} or `tab{LOG_DOCTYPE}`.`manager` = {escaped})"
+    return f"`tab{LOG_DOCTYPE}`.`author` = {frappe.db.escape(user)}"
 
 
 def call_log_has_permission(doc, ptype=None, user=None):
     user = user or frappe.session.user
     if is_admin(user):
         return True
-    return user in (doc.author, doc.manager)
+    return doc.author == user
 
 
 # ---- історія дзвінків по клієнту (TZ-04 T02, R-7) ----
@@ -425,7 +424,7 @@ HISTORY_MAX_PAGE_SIZE = 50
 
 @frappe.whitelist()
 def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
-    """Записи історії по клієнту, найновіші першими. Менеджер — свої (автор або власник рядка), адмін — усі.
+    """Записи історії по клієнту, найновіші першими. Менеджер — тільки свої (автор), адмін — усі.
 
     Сторінка: start і page_length; has_more — чи є ще записи після цієї сторінки.
     """
@@ -434,14 +433,13 @@ def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
     start = max(int(start or 0), 0)
     page_length = min(max(int(page_length or HISTORY_PAGE_SIZE), 1), HISTORY_MAX_PAGE_SIZE)
 
-    or_filters = None
+    filters = {"customer": customer}
     if not is_admin(user):
-        or_filters = [["author", "=", user], ["manager", "=", user]]
+        filters["author"] = user
 
     rows = frappe.get_all(
         LOG_DOCTYPE,
-        filters={"customer": customer},
-        or_filters=or_filters,
+        filters=filters,
         fields=["name", "entry_date", "creation", "author", "manager", "result", "text"],
         order_by="creation desc, name desc",
         offset=start,
@@ -452,3 +450,21 @@ def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
     for row in rows:
         row.author_name = frappe.db.get_value("User", row.author, "full_name") or row.author
     return {"rows": rows, "has_more": has_more, "start": start, "page_length": page_length}
+
+
+@frappe.whitelist(methods=["POST"])
+def admin_add_note(customer, manager, result, text=None):
+    """Адмін додає запис в історію по рядку менеджера (резюме «від себе»).
+
+    Автор — адміністратор, власник рядка — менеджер. Статус, завдання і дата контакту не міняються:
+    це лише запис історії. Менеджер такого запису не бачить (R-7).
+    """
+    if not is_admin():
+        frappe.throw(_("Додавати запис від імені менеджера може тільки адміністратор."), frappe.PermissionError)
+    row_name(customer, manager)  # рядка немає — відмова
+    text = (text or "").strip()
+    _ensure_choice(result, d.CALL_RESULTS, "Невідомий результат дзвінка: {0}")
+    if result in (d.RESULT_TALK, d.RESULT_OTHER) and not text:
+        frappe.throw(_("Для результату «{0}» опишіть резюме.").format(result))
+    entry = _log(customer, result, text, manager=manager)
+    return {"name": entry.name, "customer": customer, "manager": manager, "result": result}

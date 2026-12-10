@@ -85,12 +85,32 @@ class TestCallHistory(IntegrationTestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(r.manager == self.a for r in rows))
 
-    def test_manager_sees_admin_entry_on_own_row(self):
+    def test_manager_does_not_see_admin_entry_on_own_row(self):
+        # R-7 (рішення власника): менеджер бачить лише свої записи, навіть на своєму рядку
         frappe.set_user("Administrator")
-        cw._log(self.customer.name, "інше", "погоджено", manager=self.a)
+        cw.admin_add_note(self.customer.name, self.a, "інше", "нотатка адміна")
         frappe.set_user(self.a)
-        rows = cw.get_call_history(self.customer.name)["rows"]
-        self.assertEqual([r.text for r in rows], ["погоджено"])
+        self.assertEqual(cw.get_call_history(self.customer.name)["rows"], [])
+
+    def test_admin_note_on_manager_row(self):
+        frappe.set_user("Administrator")
+        result = cw.admin_add_note(self.customer.name, self.a, "розмова", "резюме від адміна")
+        entry = frappe.get_doc("SAS Call Log Entry", result["name"])
+        self.assertEqual((entry.author, entry.manager), ("Administrator", self.a))
+        # адмін не змінює статус і дату контакту рядка
+        self.assertIsNone(frappe.db.get_value("Customer Manager", cw.row_name(self.customer.name, self.a), "last_contact_date"))
+
+    def test_admin_note_needs_text_and_row(self):
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            cw.admin_add_note(self.customer.name, self.a, "розмова")
+        with self.assertRaises(frappe.PermissionError):  # рядка для менеджера B немає
+            cw.admin_add_note(self.customer.name, self.b, "інше", "немає рядка")
+
+    def test_manager_cannot_add_note_for_others(self):
+        frappe.set_user(self.a)
+        with self.assertRaises(frappe.PermissionError):
+            cw.admin_add_note(self.customer.name, self.a, "інше", "спроба")
 
     def test_unassigned_manager_is_refused(self):
         self._seed()

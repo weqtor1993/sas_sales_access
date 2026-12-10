@@ -10,7 +10,7 @@
 import frappe
 from frappe import _
 
-from .call_workflow import is_admin
+from .call_workflow import is_admin, refresh_cluster
 from .install import CUSTOMER_MANAGER_CUSTOM_FIELDS
 
 ROW_DOCTYPE = "Customer Manager"
@@ -63,3 +63,29 @@ def restore_foreign_rows(doc, method=None):
             continue
         for field in PERSONAL_FIELDS:
             row.set(field, saved[row.user][field])
+
+
+# TZ-04 R-11: адмін редагує будь-яке персональне поле рядка менеджера у вкладці «По менеджерах».
+# cluster — за формулою (call_workflow.refresh_cluster), не редагується вручну.
+EDITABLE_FIELDS = tuple(f for f in PERSONAL_FIELDS if f != "cluster")
+
+
+@frappe.whitelist(methods=["POST"])
+def update_manager_row(row, field, value=None):
+    """Адмін: зберігає одне поле рядка Customer Manager. Збереження — через Customer (валідація в одному місці)."""
+    if not is_admin():
+        frappe.throw(_("Змінювати поля менеджерів може тільки адміністратор."), frappe.PermissionError)
+    if field not in EDITABLE_FIELDS:
+        frappe.throw(_("Поле «{0}» не редагується вручну.").format(field))
+    parent = frappe.db.get_value(ROW_DOCTYPE, row, "parent")
+    if not parent:
+        frappe.throw(_("Рядок клієнта не знайдено."), frappe.DoesNotExistError)
+
+    doc = frappe.get_doc("Customer", parent)
+    child = next((r for r in doc.managers if r.name == row), None)
+    if not child:
+        frappe.throw(_("Рядок клієнта не знайдено."), frappe.DoesNotExistError)
+    child.set(field, value if value not in ("", None) else None)
+    doc.save()
+    refresh_cluster(row)  # кластер залежить від ABC, retention, покупки і CJ
+    return {"row": row, "field": field, "value": frappe.db.get_value(ROW_DOCTYPE, row, field)}
