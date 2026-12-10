@@ -40,15 +40,34 @@ def after_migrate():
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
 # Механізм той самий, що в Customize Form: Property Setter DocType.field_order (повний список полів).
 # Ідемпотентно: повторний migrate нічого не змінює. Решта «Деталі» (валюта, прайс, лояльність) лишається як є.
-OVERVIEW_MOVED_FIELDS = ["customer_name", "customer_type", "customer_group", "territory", "sphere"]
-OVERVIEW_ANCHOR = "overview_html"  # «Активності» ERPNext; переносимо одразу після нього
+# Розкладка вкладок (TZ-04 v1.3, порядок власника). Блоки «Огляду» — по порядку зверху вниз.
+OVERVIEW_LAYOUT = [
+    # Блок 1: дві колонки. Ліворуч назва, тип, група; праворуч територія, псевдонім, дата знайомства.
+    "ov_sec_1", "customer_name", "customer_type", "customer_group", "ov_col_1",
+    "territory", "alias", "acquired_date",
+    # Блок 2: дві колонки. Ліворуч статус дзвінка (CJ, воронка, конкурент); праворуч сфера діяльності.
+    "ov_sec_2", "call_fields_html", "ov_col_2", "sphere",
+    # Блок 3: дві колонки. Ліворуч історія; праворуч резюме і завдання.
+    "ov_sec_3", "call_history_html", "ov_col_3", "call_block_html",
+    # Блок 4: активності (огляд продажів ERPNext).
+    "ov_sec_4", "overview_html",
+    # Блок 5: значення за замовчуванням (ERPNext, Деталі → Огляд).
+    "section_break_hwkr", "default_currency", "default_bank_account", "column_break_yvyu",
+    "default_price_list", "payment_terms",
+    # Блок 6: бали лояльності (ERPNext, Деталі → Огляд).
+    "loyalty_points_tab", "loyalty_program", "column_break_54", "loyalty_program_tier",
+]
+# Вкладка «По менеджерах»: таблиця «Менеджери клієнта» — на початку (власник).
+MANAGERS_LAYOUT = ["managers_tab", "managers", "managers_by_manager"]
 
 
 def ensure_customer_overview_order():
+    """Задає повний порядок полів Customer: «Огляд» і «По менеджерах» за OVERVIEW_LAYOUT / MANAGERS_LAYOUT,
+    решта полів — у вихідному порядку. Механізм — Property Setter DocType.field_order (як у Customize Form).
+    Ідемпотентно: повторний migrate нічого не змінює."""
     names = [f.fieldname for f in frappe.get_meta("Customer").fields]
-    order = [n for n in names if n not in OVERVIEW_MOVED_FIELDS]
-    position = order.index(OVERVIEW_ANCHOR) + 1
-    order[position:position] = OVERVIEW_MOVED_FIELDS
+    managed = {"overview_tab", *OVERVIEW_LAYOUT, *MANAGERS_LAYOUT}
+    order = ["overview_tab", *OVERVIEW_LAYOUT, *MANAGERS_LAYOUT, *[n for n in names if n not in managed]]
     value = json.dumps(order)
     current = frappe.db.get_value(
         "Property Setter", {"doc_type": "Customer", "property": "field_order"}, "value"
@@ -189,20 +208,36 @@ CUSTOMER_CUSTOM_FIELDS = [
         # Вкладка «Details», після дати знайомства.
         "insert_after": "acquired_date",
     },
+    # Розкладка «Огляду» (TZ-04 v1.3). Порядок полів задає OVERVIEW_LAYOUT (field_order), тут лише створення полів.
     {
-        # Історія дзвінків — першим блоком у «Огляді» (TZ-04 v1.2), рендер у public/js/customer.js.
+        # Статус дзвінка: CJ, воронка, конкурент — блок 2, рендер у public/js/customer.js.
+        "fieldname": "call_fields_html",
+        "label": "Статус дзвінка",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
+    },
+    {
+        # Історія дзвінків — блок 3, ліва колонка.
         "fieldname": "call_history_html",
         "label": "Історія дзвінків",
         "fieldtype": "HTML",
         "insert_after": "overview_tab",
     },
     {
-        # Блок «Записати дзвінок» у «Огляді», другим (TZ-04 T03 / v1.2), рендер у public/js/customer.js.
+        # Резюме (швидкі фрази) і завдання — блок 3, права колонка.
         "fieldname": "call_block_html",
         "label": "Записати дзвінок",
         "fieldtype": "HTML",
-        "insert_after": "call_history_html",
+        "insert_after": "overview_tab",
     },
+    # Блоки без заголовка (власник): лише розділювачі, без підпису.
+    {"fieldname": "ov_sec_1", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_sec_2", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_sec_3", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_sec_4", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_col_1", "fieldtype": "Column Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_col_2", "fieldtype": "Column Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_col_3", "fieldtype": "Column Break", "insert_after": "overview_tab"},
     {
         # Вкладка «По менеджерах» (TZ-04 R-9): тільки System Manager, другою за порядком.
         # Стоїть після «Огляд» (overview_html = «Активності» ERPNext).

@@ -4,7 +4,7 @@ frappe.provide("sas.calls");
 (function () {
 	let dicts = null;
 
-	// Підписи швидких кнопок (TZ-04 R-5). Значення в базі — ті самі, що в dictionaries.md.
+	// Підписи швидких кнопок результату (TZ-04 R-5). Значення в базі — ті самі, що в dictionaries.md.
 	const QUICK_LABELS = {
 		"НБ": __("Не взяв трубку"),
 		"поза зоною": __("Поза зоною"),
@@ -17,6 +17,10 @@ frappe.provide("sas.calls");
 		[__("+3 міс"), 3, 0],
 		[__("+6 міс"), 6, 0],
 	];
+	// Швидкі фрази для резюме (TZ-04 v1.3): натискання вставляє текст у поле. Персональні: кожен менеджер
+	// має свій список у налаштуваннях користувача (frappe.model.user_settings), «+ Своє» його доповнює.
+	const RESUME_KEY = "sas_quick_notes";
+	const DEFAULT_RESUME_PHRASES = [QUICK_LABELS["НБ"], QUICK_LABELS["поза зоною"], QUICK_LABELS["збив"]];
 	const BOX_STYLE = "border:1px solid var(--border-color);border-radius:var(--border-radius);padding:12px;margin-bottom:12px;";
 
 	function load_dicts(callback) {
@@ -48,7 +52,7 @@ frappe.provide("sas.calls");
 		return frappe.utils.escape_html(value == null ? "" : String(value));
 	}
 
-	// ---- запис дзвінка: блок у «Огляд» (TZ-04 T03, R-1, R-3, R-4, R-8; v1.2 — розкладка) ----
+	// ---- запис дзвінка: блоки 2 і 3 «Огляду» (TZ-04 T03, R-1, R-3, R-4, R-8; v1.3 — розкладка) ----
 
 	function submit_call(frm, values, result, text) {
 		frappe.call({
@@ -70,25 +74,50 @@ frappe.provide("sas.calls");
 		});
 	}
 
-	// Ліва колонка: CJ, воронка, конкурент. Права: блок «Резюме + швидкі кнопки» і блок «Завдання + швидко».
-	function render_call_block(frm) {
-		const field = frm.get_field("call_block_html");
-		if (!field || frm.is_new()) return;
+	// Збирає значення всіх груп полів блоків 2 і 3; null, якщо якесь обов'язкове порожнє.
+	function collect(groups) {
+		const out = {};
+		for (const g of groups) {
+			const values = g.get_values();
+			if (!values) return null;
+			Object.assign(out, values);
+		}
+		return out;
+	}
+
+	function resume_phrases() {
+		const saved = frappe.get_user_settings("Customer", RESUME_KEY);
+		return Array.isArray(saved) && saved.length ? saved : DEFAULT_RESUME_PHRASES;
+	}
+
+	function add_resume_phrase(frm, phrase) {
+		frappe.model.user_settings.save("Customer", RESUME_KEY, resume_phrases().concat([phrase])).then(() => {
+			render_call_forms(frm);
+		});
+	}
+
+	// Вставляє фразу в резюме: до наявного тексту через пробіл.
+	function insert_phrase(group, phrase) {
+		const current = (group.get_value("text") || "").trim();
+		group.set_value("text", current ? `${current} ${phrase}` : phrase);
+	}
+
+	// Блок 2 (статус: CJ, воронка, конкурент) і блок 3 (резюме, завдання) — один стан полів і кнопок.
+	function render_call_forms(frm) {
+		const status_field = frm.get_field("call_fields_html");
+		const block_field = frm.get_field("call_block_html");
+		if (!status_field || !block_field || frm.is_new()) return;
 		load_dicts((d) => {
 			const own_row = has_own_row(frm);
+			const status = $("<div></div>");
+			status_field.$wrapper.empty().append(status);
 			const wrap = $(`<div class="sas-call-block"></div>`);
-			field.$wrapper.empty().append(wrap);
-
-			const cols = $(`<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;"></div>`).appendTo(wrap);
-			const left = $(`<div style="flex:1 1 260px;min-width:240px;"></div>`).appendTo(cols);
-			const right = $(`<div style="flex:2 1 420px;min-width:300px;"></div>`).appendTo(cols);
-			const resume_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(right);
+			block_field.$wrapper.empty().append(wrap);
 
 			const groups = [];
-			let date_group = null;
 			if (own_row) {
 				const journey = new frappe.ui.FieldGroup({
-					parent: $("<div></div>").appendTo(left),
+					parent: status,
 					fields: [
 						{ fieldname: "customer_journey", label: __("Customer Journey"), fieldtype: "Select", options: [""].concat(d.journey) },
 						{ fieldname: "funnel_stage", label: __("Воронка"), fieldtype: "Select", options: [""].concat(d.funnel) },
@@ -98,9 +127,10 @@ frappe.provide("sas.calls");
 				journey.make();
 				groups.push(journey);
 			} else {
-				left.append(`<div class="text-muted small">${esc(__("Клієнт не призначений вам: запис історії без зміни статусу і черги."))}</div>`);
+				status.append(`<div class="text-muted small">${esc(__("Клієнт не призначений вам: запис історії без зміни статусу і черги."))}</div>`);
 			}
 
+			const resume_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(wrap);
 			const text_group = new frappe.ui.FieldGroup({
 				parent: $("<div></div>").appendTo(resume_box),
 				fields: [{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") }],
@@ -109,8 +139,26 @@ frappe.provide("sas.calls");
 			text_group.fields_dict.text.$wrapper.find("textarea").css("height", "100px");
 			groups.push(text_group);
 
-			// Швидкі результати: запис без тексту (TZ-01 §6.4). Дата — з блоку «Завдання», якщо є.
+			// Швидкі фрази: вставляють текст у резюме. «+ Своє» додає власну фразу (персонально).
+			const phrases = $(`<div class="mb-2"></div>`).appendTo(resume_box);
+			resume_phrases().forEach((phrase) => {
+				$(`<button class="btn btn-default btn-xs mr-1 mb-1">${esc(phrase)}</button>`)
+					.appendTo(phrases)
+					.on("click", () => insert_phrase(text_group, phrase));
+			});
+			$(`<button class="btn btn-default btn-xs mb-1">${esc(__("+ Своє"))}</button>`)
+				.appendTo(phrases)
+				.on("click", () =>
+					frappe.prompt(
+						[{ fieldname: "phrase", label: __("Швидка фраза"), fieldtype: "Data", reqd: 1 }],
+						(values) => add_resume_phrase(frm, values.phrase.trim()),
+						__("Нова швидка фраза"),
+					),
+				);
+
+			// Записати результат без розмови (TZ-01 §6.4): запис без тексту. Дата — з блоку «Завдання», якщо є.
 			const quick = $(`<div class="mt-2"></div>`).appendTo(resume_box);
+			quick.append(`<span class="text-muted small mr-2">${esc(__("Записати без розмови:"))}</span>`);
 			(d.quick_results || []).forEach((result) => {
 				$(`<button class="btn btn-default btn-sm mr-1 mb-1">${esc(QUICK_LABELS[result] || result)}</button>`)
 					.appendTo(quick)
@@ -122,8 +170,8 @@ frappe.provide("sas.calls");
 			});
 
 			if (own_row) {
-				const task_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(right);
-				date_group = new frappe.ui.FieldGroup({
+				const task_box = $(`<div style="${BOX_STYLE}"></div>`).appendTo(wrap);
+				const date_group = new frappe.ui.FieldGroup({
 					parent: $("<div></div>").appendTo(task_box),
 					fields: [{ fieldname: "next_call_date", label: __("Завдання (наступний дзвінок)"), fieldtype: "Date", reqd: 1 }],
 				});
@@ -147,17 +195,6 @@ frappe.provide("sas.calls");
 					submit_call(frm, values, "розмова", values.text);
 				});
 		});
-	}
-
-	// Збирає значення всіх груп полів блоку; null, якщо якесь обов'язкове порожнє.
-	function collect(groups) {
-		const out = {};
-		for (const g of groups) {
-			const values = g.get_values();
-			if (!values) return null;
-			Object.assign(out, values);
-		}
-		return out;
 	}
 
 	// ---- історія дзвінків (TZ-04 T02, T04, T07; v1.2 — першим блоком «Огляд» і колонками таблиці) ----
@@ -439,13 +476,13 @@ frappe.provide("sas.calls");
 		refresh(frm) {
 			if (frm.is_new()) return;
 			const group = __("Обдзвін");
-			// «Записати дзвінок» — блок у «Огляді» (TZ-04 R-1, T05).
+			// «Записати дзвінок» — блоки в «Огляді» (TZ-04 R-1, T05).
 			frm.add_custom_button(__("Зняти з продзвону"), () => load_dicts((d) => open_release_dialog(frm, d)), group);
 			if (is_admin()) {
 				frm.add_custom_button(__("Погодження УВ"), () => load_dicts((d) => open_review_dialog(frm, d)), group);
 			}
 			render_call_history_block(frm);
-			render_call_block(frm);
+			render_call_forms(frm);
 			render_managers_tab(frm);
 		},
 	});

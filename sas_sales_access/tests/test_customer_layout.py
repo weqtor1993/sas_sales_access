@@ -1,34 +1,53 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sas_sales_access.install import OVERVIEW_MOVED_FIELDS, ensure_customer_overview_order
+from sas_sales_access.install import MANAGERS_LAYOUT, OVERVIEW_LAYOUT, ensure_customer_overview_order
 
 
 class TestCustomerLayout(IntegrationTestCase):
-    """TZ-04 Q-1 (варіант А) і v1.2: порядок вкладок і полів картки Customer."""
+    """TZ-04 v1.3: порядок блоків «Огляду» і вкладки «По менеджерах» картки Customer."""
 
     def _names(self):
         return [f.fieldname for f in frappe.get_meta("Customer", cached=False).fields]
 
-    def test_order_of_overview_blocks(self):
+    def _pos(self, names, field):
+        return names.index(field)
+
+    def test_layout_fields_exist(self):
         names = self._names()
-        order = ["overview_tab", "call_history_html", "call_block_html", "overview_html", "managers_tab"]
-        positions = [names.index(n) for n in order]
+        for field in [*OVERVIEW_LAYOUT, *MANAGERS_LAYOUT]:
+            self.assertIn(field, names, field)
+
+    def test_overview_blocks_in_order(self):
+        names = self._names()
+        order = [
+            "overview_tab", "ov_sec_1", "customer_name", "ov_col_1", "acquired_date",
+            "ov_sec_2", "call_fields_html", "ov_col_2", "sphere",
+            "ov_sec_3", "call_history_html", "ov_col_3", "call_block_html",
+            "ov_sec_4", "overview_html",
+            "section_break_hwkr", "default_currency", "loyalty_points_tab", "loyalty_program_tier",
+            "managers_tab",
+        ]
+        positions = [self._pos(names, n) for n in order]
         self.assertEqual(positions, sorted(positions))
 
-    def test_moved_fields_are_in_overview(self):
+    def test_block_one_columns(self):
         names = self._names()
-        overview_end = names.index("managers_tab")
-        for field in OVERVIEW_MOVED_FIELDS:
-            self.assertIn(field, names)
-            self.assertLess(names.index("overview_html"), names.index(field))
-            self.assertLess(names.index(field), overview_end)
+        # Ліва колонка блоку 1 — назва, тип, група; права — територія, псевдонім, дата знайомства.
+        self.assertLess(self._pos(names, "customer_group"), self._pos(names, "ov_col_1"))
+        self.assertLess(self._pos(names, "ov_col_1"), self._pos(names, "territory"))
+        self.assertLess(self._pos(names, "acquired_date"), self._pos(names, "ov_sec_2"))
 
-    def test_details_tab_keeps_erpnext_fields(self):
+    def test_managers_table_first_in_tab(self):
         names = self._names()
-        details = names.index("details_tab")
-        self.assertGreater(names.index("default_currency"), details)
-        self.assertGreater(names.index("loyalty_program"), details)
+        self.assertLess(self._pos(names, "managers_tab"), self._pos(names, "managers"))
+        self.assertLess(self._pos(names, "managers"), self._pos(names, "managers_by_manager"))
+
+    def test_details_keeps_fields_not_moved(self):
+        names = self._names()
+        details = self._pos(names, "details_tab")
+        for field in ["naming_series", "gender", "birthday", "ad_channel", "image"]:
+            self.assertGreater(self._pos(names, field), details, field)
 
     def test_overview_order_is_idempotent(self):
         before = self._names()
