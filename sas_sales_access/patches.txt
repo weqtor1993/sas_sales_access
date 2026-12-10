@@ -6,3 +6,4 @@
 sas_sales_access.patches.v0_1.birthday_to_contact
 sas_sales_access.patches.v0_1.remove_crm_leftovers
 sas_sales_access.patches.v0_1.personal_from_customer
+sas_sales_access.patches.v0_1.call_log_author

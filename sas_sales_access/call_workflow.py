@@ -33,11 +33,16 @@ def is_admin(user=None):
     return user == "Administrator" or ADMIN_ROLE in frappe.get_roles(user)
 
 
-def row_name(customer, user):
-    """Ім'я рядка Customer Manager для пари клієнт–менеджер. Немає рядка — відмова."""
-    name = frappe.db.get_value(
+def find_row_name(customer, user):
+    """Ім'я рядка Customer Manager для пари клієнт–менеджер або None (адмін без призначення)."""
+    return frappe.db.get_value(
         ROW_DOCTYPE, {"parent": customer, "parenttype": "Customer", "user": user}, "name"
     )
+
+
+def row_name(customer, user):
+    """Ім'я рядка Customer Manager для пари клієнт–менеджер. Немає рядка — відмова."""
+    name = find_row_name(customer, user)
     if not name:
         frappe.throw(_("Клієнт не призначений менеджеру {0}").format(user), frappe.PermissionError)
     return name
@@ -68,13 +73,15 @@ def _ensure_choice(value, allowed, message):
         frappe.throw(_(message).format(value))
 
 
-def _log(customer, manager, result, text=None, entry_date=None):
+def _log(customer, result, text=None, manager=None, author=None):
+    """Запис історії. author — хто зробив (сесія за замовчуванням), manager — власник рядка (може бути порожнім)."""
     return frappe.get_doc(
         {
             "doctype": LOG_DOCTYPE,
             "customer": customer,
-            "manager": manager,
-            "entry_date": entry_date or _today(),
+            "manager": manager or None,
+            "author": author or frappe.session.user,
+            "entry_date": _today(),
             "result": result,
             "text": text or None,
         }
@@ -129,13 +136,25 @@ def refresh_cluster(row):
 def record_call(customer, result, text=None, next_call_date=None, customer_journey=None, funnel_stage=None, competitor=None):
     """Записує дзвінок менеджера, що викликає. Для розмови — last_contact_date = сьогодні."""
     user = frappe.session.user
-    row = row_name(customer, user)
+    row = find_row_name(customer, user)
+    if not row and not is_admin(user):
+        row_name(customer, user)  # менеджер без призначення: відмова
     text = (text or "").strip()
     today = _today()
 
     _ensure_choice(result, d.CALL_RESULTS, "Невідомий результат дзвінка: {0}")
     if result in (d.RESULT_TALK, d.RESULT_OTHER) and not text:
         frappe.throw(_("Для результату «{0}» опишіть резюме.").format(result))
+
+    if not row:
+        # Адмін дзвонить без призначення (TZ-04 R-2): лише запис історії, черга не керується.
+        if any([next_call_date, customer_journey, funnel_stage, competitor]):
+            frappe.throw(
+                _("Без призначення клієнта можна записати лише результат і резюме. "
+                  "Статус, воронка, конкурент і завдання — у призначеного менеджера.")
+            )
+        _log(customer, result, text, manager=None, author=user)
+        return {"customer": customer, "result": result, "row": None}
 
     next_date = getdate(next_call_date) if next_call_date else None
     if not next_date:
@@ -175,9 +194,9 @@ def record_call(customer, result, text=None, next_call_date=None, customer_journ
         changes["last_contact_date"] = today
 
     frappe.db.set_value(ROW_DOCTYPE, row, changes, update_modified=False)
-    _log(customer, user, result, text)
+    _log(customer, result, text, manager=user)
     refresh_cluster(row)
-    return {"customer": customer, "result": result, "next_call_date": str(next_date), "customer_journey": new_cj}
+    return {"customer": customer, "result": result, "next_call_date": str(next_date), "customer_journey": new_cj, "row": row}
 
 
 # ---- зняття з продзвону (TZ-01 §4.4) ----
@@ -204,7 +223,7 @@ def release_from_calls(customer, variant, removal_reason=None):
         update_modified=False,
     )
     text = f"зняття: {cj}" + (f" ({reason})" if reason else "")
-    _log(customer, user, d.RESULT_OTHER, text)
+    _log(customer, d.RESULT_OTHER, text, manager=user)
     refresh_cluster(row)
     return {"customer": customer, "customer_journey": cj, "removal_reason": reason}
 
@@ -245,7 +264,7 @@ def review_uv(customer, manager, action, new_cj=None, next_call_date=None, comme
     else:
         frappe.throw(_("Невідома дія: {0}").format(action))
 
-    _log(customer, manager, d.RESULT_OTHER, text)
+    _log(customer, d.RESULT_OTHER, text, manager=manager)
     refresh_cluster(row)
     return {"customer": customer, "manager": manager, "customer_journey": frappe.db.get_value(ROW_DOCTYPE, row, "customer_journey")}
 
@@ -383,14 +402,16 @@ def get_uv_queue(manager=None):
 # ---- видимість історії дзвінків (TZ-01 §2.3, T07) ----
 
 def call_log_conditions(user=None):
+    """Менеджер бачить записи, які зробив сам, і записи по своєму рядку (напр., погодження адміном)."""
     user = user or frappe.session.user
     if is_admin(user):
         return ""
-    return f"`tab{LOG_DOCTYPE}`.`manager` = {frappe.db.escape(user)}"
+    escaped = frappe.db.escape(user)
+    return f"(`tab{LOG_DOCTYPE}`.`author` = {escaped} or `tab{LOG_DOCTYPE}`.`manager` = {escaped})"
 
 
 def call_log_has_permission(doc, ptype=None, user=None):
     user = user or frappe.session.user
     if is_admin(user):
         return True
-    return doc.manager == user
+    return user in (doc.author, doc.manager)

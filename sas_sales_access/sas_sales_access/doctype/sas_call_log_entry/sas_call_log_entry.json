@@ -28,8 +28,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Менеджер",
-   "options": "User",
-   "reqd": 1
+   "options": "User"
   },
   {
    "default": "Today",
@@ -57,7 +56,8 @@
    "fieldtype": "Link",
    "label": "Автор",
    "options": "User",
-   "read_only": 1
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "fieldname": "created_at",

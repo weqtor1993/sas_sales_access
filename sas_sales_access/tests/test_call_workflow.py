@@ -143,6 +143,55 @@ class TestCallWorkflow(IntegrationTestCase):
         frappe.set_user(self.b)
         with self.assertRaises(frappe.PermissionError):
             cw.record_call(self.customer.name, "НБ", next_call_date=self._future())
+        self.assertFalse(frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}))
+
+    # ---- TZ-04 T01: автор і запис без рядка призначення ----
+
+    def test_manager_entry_has_author_and_manager(self):
+        cw.record_call(self.customer.name, "НБ", next_call_date=self._future())
+        entry = frappe.get_doc("SAS Call Log Entry", frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, pluck="name")[0])
+        self.assertEqual(entry.author, self.a)
+        self.assertEqual(entry.manager, self.a)
+
+    def test_admin_records_without_row(self):
+        frappe.set_user("Administrator")
+        result = cw.record_call(self.customer.name, "розмова", text="Дзвонив від свого імені")
+        self.assertIsNone(result["row"])
+        entries = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["author", "manager", "text"])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].author, "Administrator")
+        self.assertFalse(entries[0].manager)
+        # рядок менеджера не змінено і рядок призначення адміну не створено
+        self.assertIsNone(self._row().last_contact_date)
+        self.assertFalse(frappe.db.exists("Customer Manager", {"parent": self.customer.name, "user": "Administrator"}))
+
+    def test_admin_without_row_cannot_change_status(self):
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            cw.record_call(self.customer.name, "НБ", customer_journey="1")
+        with self.assertRaises(frappe.ValidationError):
+            cw.record_call(self.customer.name, "НБ", next_call_date=self._future())
+        self.assertFalse(frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}))
+
+    def test_admin_without_row_talk_needs_text(self):
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            cw.record_call(self.customer.name, "розмова")
+
+    def test_visibility_manager_sees_own_and_row_entries_only(self):
+        cw.record_call(self.customer.name, "НБ", next_call_date=self._future())
+        frappe.set_user("Administrator")
+        cw._log(self.customer.name, "інше", "від адміна", manager=self.a)  # погодження по рядку менеджера
+        cw._log(self.customer.name, "інше", "адмін без рядка")
+        entries = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["name", "author", "manager", "text"])
+        mine = [e.name for e in entries if e.author == self.a or e.manager == self.a]
+        other = [e for e in entries if e.name not in mine]
+        self.assertEqual(len(mine), 2)
+        self.assertEqual([e.text for e in other], ["адмін без рядка"])
+        self.assertEqual(cw.call_log_conditions(self.a), f"(`tabSAS Call Log Entry`.`author` = '{self.a}' or `tabSAS Call Log Entry`.`manager` = '{self.a}')")
+        self.assertEqual(cw.call_log_conditions("Administrator"), "")
+        frappe.set_user(self.b)
+        self.assertFalse(cw.call_log_has_permission(frappe.get_doc("SAS Call Log Entry", mine[0]), user=self.b))
 
     # ---- зняття і УВ ----
 
