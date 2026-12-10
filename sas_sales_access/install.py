@@ -41,16 +41,25 @@ def after_migrate():
 # Механізм той самий, що в Customize Form: Property Setter DocType.field_order (повний список полів).
 # Ідемпотентно: повторний migrate нічого не змінює. Решта «Деталі» (валюта, прайс, лояльність) лишається як є.
 # Розкладка вкладок (TZ-04 v1.3, порядок власника). Блоки «Огляду» — по порядку зверху вниз.
+# Адреса та контакти (вкладка «Address & Contact» ERPNext), переносяться в «Огляд» блоком 2 (TZ-04 v1.4).
+# Телефон і email — тут, менеджер бачить їх на сторінці дзвінка.
+ADDRESS_CONTACT_FIELDS = [
+    "address_contacts", "address_html", "column_break1", "contact_html",
+    "primary_address_and_contact_detail", "column_break_26", "customer_primary_address", "primary_address",
+    "column_break_nwor", "customer_primary_contact", "mobile_no", "email_id", "first_name", "last_name",
+]
 OVERVIEW_LAYOUT = [
     # Блок 1: дві колонки. Ліворуч назва, тип, група; праворуч територія, псевдонім, дата знайомства.
     "ov_sec_1", "customer_name", "customer_type", "customer_group", "ov_col_1",
     "territory", "alias", "acquired_date",
-    # Блок 2: дві колонки. Ліворуч статус дзвінка (CJ, воронка, конкурент); праворуч сфера діяльності.
-    "ov_sec_2", "call_fields_html", "ov_col_2", "sphere",
-    # Блок 3: дві колонки. Ліворуч історія; праворуч резюме і завдання.
-    "ov_sec_3", "call_history_html", "ov_col_3", "call_block_html",
-    # Блок 4: активності (огляд продажів ERPNext).
-    "ov_sec_4", "overview_html",
+    # Блок 2: адреса та контакти (ERPNext, перенесено з вкладки «Address & Contact»).
+    "ov_sec_2", *ADDRESS_CONTACT_FIELDS,
+    # Блок 3: дві колонки. Ліворуч статус дзвінка (CJ, воронка, конкурент); праворуч сфера діяльності.
+    "ov_sec_3", "call_fields_html", "ov_col_2", "sphere",
+    # Блок 4: дві колонки. Ліворуч історія; праворуч резюме і завдання.
+    "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html",
+    # Блок 5: активності (огляд продажів ERPNext).
+    "ov_sec_5", "overview_html",
     # Блок 5: значення за замовчуванням (ERPNext, Деталі → Огляд).
     "section_break_hwkr", "default_currency", "default_bank_account", "column_break_yvyu",
     "default_price_list", "payment_terms",
@@ -235,6 +244,7 @@ CUSTOMER_CUSTOM_FIELDS = [
     {"fieldname": "ov_sec_2", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_sec_3", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_sec_4", "fieldtype": "Section Break", "insert_after": "overview_tab"},
+    {"fieldname": "ov_sec_5", "fieldtype": "Section Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_col_1", "fieldtype": "Column Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_col_2", "fieldtype": "Column Break", "insert_after": "overview_tab"},
     {"fieldname": "ov_col_3", "fieldtype": "Column Break", "insert_after": "overview_tab"},
@@ -290,6 +300,8 @@ CUSTOMER_PROPERTY_SETTERS = [
     ("acquired_date", "label", "Дата знайомства (застаріле, див. менеджера)", "Data"),
     # «Менеджер клієнта» (account_manager) — дублює «Менеджери клієнта». Приховано, дані не видаляємо (TZ-04 v1.2).
     ("account_manager", "hidden", "1", "Check"),
+    # Вкладка «Address & Contact» порожня після переносу в «Огляд» (TZ-04 v1.4). Поля не видаляємо.
+    ("contact_and_address_tab", "hidden", "1", "Check"),
 ]
 
 # Пошук клієнта (форма замовлення / ручне створення) за телефоном і ЄДРПОУ/ІПН.

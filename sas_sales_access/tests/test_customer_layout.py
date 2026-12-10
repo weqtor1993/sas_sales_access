@@ -22,9 +22,10 @@ class TestCustomerLayout(IntegrationTestCase):
         names = self._names()
         order = [
             "overview_tab", "ov_sec_1", "customer_name", "ov_col_1", "acquired_date",
-            "ov_sec_2", "call_fields_html", "ov_col_2", "sphere",
-            "ov_sec_3", "call_history_html", "ov_col_3", "call_block_html",
-            "ov_sec_4", "overview_html",
+            "ov_sec_2", "customer_primary_contact", "mobile_no", "email_id",
+            "ov_sec_3", "call_fields_html", "ov_col_2", "sphere",
+            "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html",
+            "ov_sec_5", "overview_html",
             "section_break_hwkr", "default_currency", "loyalty_points_tab", "loyalty_program_tier",
             "managers_tab",
         ]
@@ -37,6 +38,13 @@ class TestCustomerLayout(IntegrationTestCase):
         self.assertLess(self._pos(names, "customer_group"), self._pos(names, "ov_col_1"))
         self.assertLess(self._pos(names, "ov_col_1"), self._pos(names, "territory"))
         self.assertLess(self._pos(names, "acquired_date"), self._pos(names, "ov_sec_2"))
+
+    def test_contacts_are_in_overview_and_tab_hidden(self):
+        names = self._names()
+        # телефон і email — у «Огляді» (блок 2), вкладка «Address & Contact» вже не показується
+        self.assertLess(self._pos(names, "ov_sec_2"), self._pos(names, "mobile_no"))
+        self.assertLess(self._pos(names, "mobile_no"), self._pos(names, "ov_sec_3"))
+        self.assertTrue(frappe.get_meta("Customer", cached=False).get_field("contact_and_address_tab").hidden)
 
     def test_managers_table_first_in_tab(self):
         names = self._names()
