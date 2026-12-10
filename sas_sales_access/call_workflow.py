@@ -415,3 +415,40 @@ def call_log_has_permission(doc, ptype=None, user=None):
     if is_admin(user):
         return True
     return user in (doc.author, doc.manager)
+
+
+# ---- історія дзвінків по клієнту (TZ-04 T02, R-7) ----
+
+HISTORY_PAGE_SIZE = 5
+HISTORY_MAX_PAGE_SIZE = 50
+
+
+@frappe.whitelist()
+def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
+    """Записи історії по клієнту, найновіші першими. Менеджер — свої (автор або власник рядка), адмін — усі.
+
+    Сторінка: start і page_length; has_more — чи є ще записи після цієї сторінки.
+    """
+    frappe.get_doc("Customer", customer).check_permission("read")
+    user = frappe.session.user
+    start = max(int(start or 0), 0)
+    page_length = min(max(int(page_length or HISTORY_PAGE_SIZE), 1), HISTORY_MAX_PAGE_SIZE)
+
+    or_filters = None
+    if not is_admin(user):
+        or_filters = [["author", "=", user], ["manager", "=", user]]
+
+    rows = frappe.get_all(
+        LOG_DOCTYPE,
+        filters={"customer": customer},
+        or_filters=or_filters,
+        fields=["name", "entry_date", "creation", "author", "manager", "result", "text"],
+        order_by="creation desc, name desc",
+        offset=start,
+        limit=page_length + 1,
+    )
+    has_more = len(rows) > page_length
+    rows = rows[:page_length]
+    for row in rows:
+        row.author_name = frappe.db.get_value("User", row.author, "full_name") or row.author
+    return {"rows": rows, "has_more": has_more, "start": start, "page_length": page_length}
