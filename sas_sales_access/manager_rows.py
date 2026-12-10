@@ -28,12 +28,11 @@ def _rows_from_db(customer):
 
 @frappe.whitelist()
 def get_manager_rows(customer):
-    """Рядки клієнта для вкладки «По менеджерах». Адмін — усі, менеджер — тільки свій."""
-    frappe.get_doc("Customer", customer).check_permission("read")
-    rows = _rows_from_db(customer)
+    """Рядки клієнта для вкладки «По менеджерах» (TZ-04 R-9): тільки адмін, усі рядки."""
     if not is_admin():
-        rows = [r for r in rows if r.user == frappe.session.user]
-    return rows
+        frappe.throw(_("Вкладка «По менеджерах» доступна тільки адміністратору."), frappe.PermissionError)
+    frappe.get_doc("Customer", customer).check_permission("read")
+    return _rows_from_db(customer)
 
 
 def strip_foreign_rows(doc, method=None):

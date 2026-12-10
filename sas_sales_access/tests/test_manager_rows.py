@@ -77,10 +77,10 @@ class TestManagerRows(IntegrationTestCase):
         self.assertEqual(set(rows), {self.a, self.b})
         self.assertEqual(rows[self.b].abc, "B")
 
-    def test_manager_api_returns_only_own_row(self):
-        rows = get_manager_rows(self.customer.name)
-        self.assertEqual([r.user for r in rows], [self.a])
-        self.assertEqual(rows[0].abc, "A")
+    def test_manager_api_is_refused(self):
+        # TZ-04 T06: вкладка «По менеджерах» — тільки адміну, менеджер не отримує ані вкладки, ані даних
+        with self.assertRaises(frappe.PermissionError):
+            get_manager_rows(self.customer.name)
 
     def test_onload_strips_foreign_personal_values(self):
         doc = frappe.get_doc("Customer", self.customer.name)

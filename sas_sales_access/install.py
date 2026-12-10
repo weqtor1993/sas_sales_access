@@ -172,11 +172,19 @@ CUSTOMER_CUSTOM_FIELDS = [
         "insert_after": "account_manager",
     },
     {
-        # Вкладка «По менеджерах» (TZ-01 §6.3): персональні колонки, рендер у public/js/customer.js.
+        # Блок «Записати дзвінок» у «Огляді» (TZ-04 T03), рендер у public/js/customer.js.
+        "fieldname": "call_block_html",
+        "label": "Записати дзвінок",
+        "fieldtype": "HTML",
+        "insert_after": "overview_html",
+    },
+    {
+        # Вкладка «По менеджерах» (TZ-04 R-9): тільки System Manager, другою за порядком (після «Огляд»).
         "fieldname": "managers_tab",
         "label": "По менеджерах",
         "fieldtype": "Tab Break",
-        "insert_after": "connections_tab",
+        "insert_after": "call_block_html",
+        "depends_on": "eval:frappe.user.has_role('System Manager')",
     },
     {
         "fieldname": "managers_by_manager",
@@ -223,11 +231,15 @@ def ensure_customer_base():
         {"Customer": CUSTOMER_CUSTOM_FIELDS},
         ignore_validate=True,
     )
-    # create_custom_fields не оновлює вже створені поля: синхронізуємо місце розташування.
+    # create_custom_fields не оновлює вже створені поля: синхронізуємо місце розташування і видимість.
     for f in CUSTOMER_CUSTOM_FIELDS:
         cf = f"Customer-{f['fieldname']}"
-        if frappe.db.exists("Custom Field", cf) and frappe.db.get_value("Custom Field", cf, "insert_after") != f["insert_after"]:
-            frappe.db.set_value("Custom Field", cf, "insert_after", f["insert_after"])
+        if not frappe.db.exists("Custom Field", cf):
+            continue
+        current = frappe.db.get_value("Custom Field", cf, ["insert_after", "depends_on"], as_dict=True)
+        wanted = {"insert_after": f["insert_after"], "depends_on": f.get("depends_on") or None}
+        if any((current[k] or None) != v for k, v in wanted.items()):
+            frappe.db.set_value("Custom Field", cf, wanted)
             frappe.clear_cache(doctype="Customer")
 
     from frappe.custom.doctype.property_setter.property_setter import make_property_setter

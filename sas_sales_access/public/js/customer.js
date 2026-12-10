@@ -1,8 +1,22 @@
-// Картка клієнта: дії обдзвону (TZ-01 §6.4, §4.4, §6.5). Логіка — у call_workflow.py, тут тільки форми.
+// Картка клієнта: дії обдзвону (TZ-01 §6.4, §4.4, §6.5; TZ-04). Логіка — у call_workflow.py, тут тільки форми.
 frappe.provide("sas.calls");
 
 (function () {
 	let dicts = null;
+
+	// Підписи швидких кнопок (TZ-04 R-5). Значення в базі — ті самі, що в dictionaries.md.
+	const QUICK_LABELS = {
+		"НБ": __("Не взяв трубку"),
+		"поза зоною": __("Поза зоною"),
+		"збив": __("Збив дзвінок"),
+	};
+	// Швидкі дати завдання (TZ-04 §3): [підпис, місяців, днів].
+	const DATE_PRESETS = [
+		[__("+7 днів"), 0, 7],
+		[__("+1 міс"), 1, 0],
+		[__("+3 міс"), 3, 0],
+		[__("+6 міс"), 6, 0],
+	];
 
 	function load_dicts(callback) {
 		if (dicts) return callback(dicts);
@@ -20,64 +34,154 @@ frappe.provide("sas.calls");
 		return frappe.datetime.add_days(d, days || 0);
 	}
 
-	function open_call_dialog(frm, d) {
-		const dialog = new frappe.ui.Dialog({
-			title: __("Записати дзвінок: {0}", [frm.doc.customer_name || frm.doc.name]),
-			fields: [
-				{ fieldname: "result", label: __("Результат"), fieldtype: "Select", options: d.results, default: "розмова", reqd: 1 },
-				{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") },
-				{ fieldtype: "Section Break", label: __("Наступний дзвінок (завдання)") },
-				{
-					fieldname: "preset", label: __("Через"), fieldtype: "Select", default: "",
-					options: ["", "1 тиждень", "1 місяць", "3 місяці", "6 місяців"],
-					onchange() {
-						const v = dialog.get_value("preset");
-						const map = { "1 тиждень": [0, 7], "1 місяць": [1, 0], "3 місяці": [3, 0], "6 місяців": [6, 0] };
-						if (map[v]) dialog.set_value("next_call_date", preset_date(map[v][0], map[v][1]));
-					},
-				},
-				{ fieldname: "next_call_date", label: __("Дата наступного дзвінка"), fieldtype: "Date", reqd: 1 },
-				{ fieldtype: "Column Break" },
-				{ fieldname: "customer_journey", label: __("Customer Journey"), fieldtype: "Select", options: [""].concat(d.journey) },
-				{ fieldname: "funnel_stage", label: __("Воронка"), fieldtype: "Select", options: [""].concat(d.funnel) },
-				{ fieldname: "competitor", label: __("Конкурент"), fieldtype: "Select", options: [""].concat(d.competitors) },
-			],
-			primary_action_label: __("Зберегти"),
-			primary_action(values) {
-				submit_call(frm, dialog, values);
-			},
-		});
-		// Швидкі кнопки (TZ-01 §6.4): запис без тексту, дата наступного дзвінка — з поля вище.
-		(d.quick_results || []).forEach((result) => {
-			dialog.add_custom_action(__(result), () => {
-				const values = dialog.get_values();
-				if (!values) return; // get_values уже показав, яке поле порожнє
-				submit_call(frm, dialog, Object.assign({}, values, { result: result, text: null }));
-			});
-		});
-		dialog.show();
+	function is_admin() {
+		return frappe.user.has_role("System Manager");
 	}
 
-	function submit_call(frm, dialog, values) {
+	// Чи призначений поточний користувач клієнту (є рядок Customer Manager). Адмін без рядка — лише історія.
+	function has_own_row(frm) {
+		return (frm.doc.managers || []).some((r) => r.user === frappe.session.user);
+	}
+
+	function esc(value) {
+		return frappe.utils.escape_html(value == null ? "" : String(value));
+	}
+
+	// ---- запис дзвінка: блок у «Огляд» (TZ-04 T03, R-1, R-3, R-4, R-8) ----
+
+	function submit_call(frm, values, result, text) {
 		frappe.call({
 			method: "sas_sales_access.call_workflow.record_call",
 			args: {
 				customer: frm.doc.name,
-				result: values.result,
-				text: values.text || null,
-				next_call_date: values.next_call_date,
+				result: result,
+				text: text || null,
+				next_call_date: values.next_call_date || null,
 				customer_journey: values.customer_journey || null,
 				funnel_stage: values.funnel_stage || null,
 				competitor: values.competitor || null,
 			},
 			freeze: true,
 			callback() {
-				dialog.hide();
 				frm.reload_doc();
 				frappe.show_alert({ message: __("Дзвінок записано"), indicator: "green" });
 			},
 		});
 	}
+
+	function render_call_block(frm) {
+		const field = frm.get_field("call_block_html");
+		if (!field || frm.is_new()) return;
+		load_dicts((d) => {
+			const own_row = has_own_row(frm);
+			const wrap = $(`<div class="sas-call-block" style="border:1px solid var(--border-color);border-radius:var(--border-radius);padding:12px;margin-bottom:12px;"></div>`);
+			field.$wrapper.empty().append(wrap);
+			wrap.append(`<div class="mb-2"><b>${esc(__("Записати дзвінок"))}</b></div>`);
+
+			const fields = [
+				{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") },
+			];
+			if (own_row) {
+				fields.push(
+					{ fieldname: "next_call_date", label: __("Завдання (наступний дзвінок)"), fieldtype: "Date", reqd: 1 },
+					{ fieldtype: "Column Break" },
+					{ fieldname: "customer_journey", label: __("Customer Journey"), fieldtype: "Select", options: [""].concat(d.journey) },
+					{ fieldname: "funnel_stage", label: __("Воронка"), fieldtype: "Select", options: [""].concat(d.funnel) },
+					{ fieldname: "competitor", label: __("Конкурент"), fieldtype: "Select", options: [""].concat(d.competitors) },
+				);
+			} else {
+				wrap.append(`<div class="text-muted small mb-2">${esc(__("Клієнт не призначений вам: запис історії без зміни статусу і черги."))}</div>`);
+			}
+
+			const body = $("<div></div>").appendTo(wrap);
+			const group = new frappe.ui.FieldGroup({ parent: body, fields: fields });
+			group.make();
+
+			if (own_row) {
+				const presets = $(`<div class="mb-2"></div>`).appendTo(wrap);
+				presets.append(`<span class="text-muted small mr-2">${esc(__("Швидко (завдання):"))}</span>`);
+				DATE_PRESETS.forEach(([label, months, days]) => {
+					$(`<button class="btn btn-default btn-xs mr-1">${esc(label)}</button>`)
+						.appendTo(presets)
+						.on("click", () => group.set_value("next_call_date", preset_date(months, days)));
+				});
+			}
+
+			// Швидкі результати: запис без тексту (TZ-01 §6.4). Дата — з поля вище, якщо є.
+			const quick = $(`<div class="mb-2"></div>`).appendTo(wrap);
+			(d.quick_results || []).forEach((result) => {
+				$(`<button class="btn btn-default btn-sm mr-1">${esc(QUICK_LABELS[result] || result)}</button>`)
+					.appendTo(quick)
+					.on("click", () => {
+						const values = group.get_values();
+						if (!values) return; // get_values уже показав, яке поле порожнє
+						submit_call(frm, values, result, null);
+					});
+			});
+
+			const actions = $(`<div class="text-right"></div>`).appendTo(wrap);
+			$(`<button class="btn btn-primary btn-sm">${esc(__("Зберегти"))}</button>`)
+				.appendTo(actions)
+				.on("click", () => {
+					const values = group.get_values();
+					if (!values) return;
+					submit_call(frm, values, "розмова", values.text);
+				});
+		});
+	}
+
+	// ---- історія дзвінків (TZ-04 T02, T04, T07, R-6, R-7) ----
+
+	function history_item(row) {
+		const when = row.creation ? frappe.datetime.str_to_user(row.creation) : "";
+		const text = row.text ? ` — ${esc(row.text)}` : "";
+		return `<div class="sas-history-item" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
+			`<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
+	}
+
+	// Блок історії з «Показати ще» (5 записів на сторінку). Сервер сам фільтрує за правами.
+	function render_history(container, customer) {
+		container.empty();
+		const box = $(`<div class="sas-history" style="border:1px solid var(--border-color);border-radius:var(--border-radius);padding:12px;background:var(--subtle-fg, #f8f9fa);"></div>`).appendTo(container);
+		box.append(`<div class="mb-2"><b>${esc(__("Історія дзвінків"))}</b></div>`);
+		const list = $("<div></div>").appendTo(box);
+		const more = $("<div class=\"mt-2\"></div>").appendTo(box);
+
+		function load(start) {
+			frappe.call({
+				method: "sas_sales_access.call_workflow.get_call_history",
+				args: { customer: customer, start: start, page_length: 5 },
+				callback(r) {
+					const res = r.message || { rows: [], has_more: false };
+					if (start === 0) list.empty();
+					res.rows.forEach((row) => list.append(history_item(row)));
+					if (start === 0 && !res.rows.length) {
+						list.append(`<div class="text-muted small">${esc(__("Записів ще немає."))}</div>`);
+					}
+					more.empty();
+					if (res.has_more) {
+						$(`<button class="btn btn-default btn-xs">${esc(__("Показати ще"))}</button>`)
+							.appendTo(more)
+							.on("click", () => load(start + res.rows.length));
+					}
+				},
+			});
+		}
+		load(0);
+	}
+
+	// Історія під формою, на місці стрічки коментарів (TZ-04 T04). Стрічку Frappe не чіпаємо.
+	function render_footer_history(frm) {
+		if (!frm.footer || !frm.footer.wrapper) return;
+		frm.footer.wrapper.find(".sas-history-wrap").remove();
+		const holder = $('<div class="sas-history-wrap mb-3"></div>');
+		const anchor = frm.footer.wrapper.find(".comment-box");
+		if (anchor.length) holder.insertBefore(anchor);
+		else frm.footer.wrapper.prepend(holder);
+		render_history(holder, frm.doc.name);
+	}
+
+	// ---- звіт «Продзвін» — інші дії без змін ----
 
 	function open_release_dialog(frm, d) {
 		const dialog = new frappe.ui.Dialog({
@@ -115,7 +219,6 @@ frappe.provide("sas.calls");
 	}
 
 	function open_review_dialog(frm, d) {
-		const uv_managers = (frm.doc.managers || []).map((r) => r.user);
 		frappe.call({
 			method: "sas_sales_access.call_workflow.get_uv_rows",
 			args: { customer: frm.doc.name },
@@ -163,7 +266,8 @@ frappe.provide("sas.calls");
 		});
 	}
 
-	// Вкладка «По менеджерах» (TZ-01 §6.3). Тільки читання; сервер віддає не-адміну лише його рядок.
+	// ---- вкладка «По менеджерах» (TZ-04 T06, T07): тільки адмін ----
+
 	const MANAGER_COLUMNS = [
 		["user", "Менеджер"],
 		["ad_channel", "Рекламний канал"],
@@ -189,7 +293,9 @@ frappe.provide("sas.calls");
 		return col[2] === "date" ? frappe.datetime.str_to_user(value) : String(value);
 	}
 
+	// Транспонована таблиця: зліва назви полів, далі по стовпцю на менеджера (TZ-04 R-9).
 	function render_managers_tab(frm) {
+		if (!is_admin()) return;
 		const field = frm.get_field("managers_by_manager");
 		if (!field) return;
 		frappe.call({
@@ -197,24 +303,20 @@ frappe.provide("sas.calls");
 			args: { customer: frm.doc.name },
 			callback(r) {
 				const rows = r.message || [];
-				const is_admin = frappe.user.has_role("System Manager");
-				const note = is_admin
-					? __("Адміністратор бачить рядки всіх менеджерів. Тільки читання: змінюють через дзвінок, зняття і погодження УВ.")
-					: __("Показано тільки ваш рядок.");
-				let html = `<p class="text-muted small">${frappe.utils.escape_html(note)}</p>`;
+				let html = `<p class="text-muted small">${esc(__("Тільки читання: значення змінюють через дзвінок, зняття і погодження УВ."))}</p>`;
 				if (!rows.length) {
-					html += `<p>${frappe.utils.escape_html(__("Клієнт ще не призначений менеджерам."))}</p>`;
+					html += `<p>${esc(__("Клієнт ще не призначений менеджерам."))}</p>`;
 				} else {
-					const head = MANAGER_COLUMNS.map((c) => `<th>${frappe.utils.escape_html(__(c[1]))}</th>`).join("");
-					const body = rows
-						.map((row) => {
-							const cells = MANAGER_COLUMNS.map((c) => `<td>${frappe.utils.escape_html(cell_text(row, c))}</td>`).join("");
-							return `<tr>${cells}</tr>`;
-						})
+					const head = `<tr><th>${esc(__("Поле"))}</th>` + rows.map((row) => `<th>${esc(row.user)}</th>`).join("") + "</tr>";
+					const body = MANAGER_COLUMNS.filter((c) => c[0] !== "user")
+						.map((c) => `<tr><td><b>${esc(__(c[1]))}</b></td>` + rows.map((row) => `<td>${esc(cell_text(row, c))}</td>`).join("") + "</tr>")
 						.join("");
-					html += `<div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+					html += `<div class="table-responsive"><table class="table table-bordered table-sm"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 				}
 				field.$wrapper.html(html);
+				// Історія останнім блоком (TZ-04 T07): 5 записів, «Показати ще».
+				const holder = $("<div class=\"mt-3\"></div>").appendTo(field.$wrapper);
+				render_history(holder, frm.doc.name);
 			},
 		});
 	}
@@ -223,12 +325,14 @@ frappe.provide("sas.calls");
 		refresh(frm) {
 			if (frm.is_new()) return;
 			const group = __("Обдзвін");
-			frm.add_custom_button(__("Записати дзвінок"), () => load_dicts((d) => open_call_dialog(frm, d)), group);
+			// «Записати дзвінок» — тепер блок у «Огляді» (TZ-04 R-1, T05).
 			frm.add_custom_button(__("Зняти з продзвону"), () => load_dicts((d) => open_release_dialog(frm, d)), group);
-			render_managers_tab(frm);
-			if (frappe.user.has_role("System Manager")) {
+			if (is_admin()) {
 				frm.add_custom_button(__("Погодження УВ"), () => load_dicts((d) => open_review_dialog(frm, d)), group);
 			}
+			render_call_block(frm);
+			render_managers_tab(frm);
+			render_footer_history(frm);
 		},
 	});
 })();
