@@ -25,6 +25,14 @@ permission_query_conditions = {
     "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_conditions",
 }
 
+# Персональні колонки рядків менеджерів: не-адмін бачить і зберігає тільки свій рядок (manager_rows.py).
+doc_events = {
+    "Customer": {
+        "onload": "sas_sales_access.manager_rows.strip_foreign_rows",
+        "validate": "sas_sales_access.manager_rows.restore_foreign_rows",
+    }
+}
+
 # Перевірка доступу до картки клієнта (відкриття за посиланням, API).
 has_permission = {
     "Customer": "sas_sales_access.customer_assignment.has_customer_permission",

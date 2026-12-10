@@ -151,12 +151,69 @@ frappe.provide("sas.calls");
 		});
 	}
 
+	// Вкладка «По менеджерах» (TZ-01 §6.3). Тільки читання; сервер віддає не-адміну лише його рядок.
+	const MANAGER_COLUMNS = [
+		["user", "Менеджер"],
+		["ad_channel", "Рекламний канал"],
+		["acquired_date", "Дата знайомства", "date"],
+		["acquired_note", "Знайомство (текст)"],
+		["client_type", "Тип клієнта"],
+		["abc", "ABC"],
+		["ltv", "LTV"],
+		["retention", "Retention (покупок)"],
+		["last_purchase_date", "Остання покупка", "date"],
+		["cluster", "Кластер"],
+		["customer_journey", "Customer Journey"],
+		["funnel_stage", "Воронка"],
+		["competitor", "Конкурент"],
+		["last_contact_date", "Останній контакт", "date"],
+		["next_call_date", "Завдання", "date"],
+		["removal_reason", "Причина зняття"],
+	];
+
+	function cell_text(row, col) {
+		const value = row[col[0]];
+		if (value === null || value === undefined || value === "") return "";
+		return col[2] === "date" ? frappe.datetime.str_to_user(value) : String(value);
+	}
+
+	function render_managers_tab(frm) {
+		const field = frm.get_field("managers_by_manager");
+		if (!field) return;
+		frappe.call({
+			method: "sas_sales_access.manager_rows.get_manager_rows",
+			args: { customer: frm.doc.name },
+			callback(r) {
+				const rows = r.message || [];
+				const is_admin = frappe.user.has_role("System Manager");
+				const note = is_admin
+					? __("Адміністратор бачить рядки всіх менеджерів. Тільки читання: змінюють через дзвінок, зняття і погодження УВ.")
+					: __("Показано тільки ваш рядок.");
+				let html = `<p class="text-muted small">${frappe.utils.escape_html(note)}</p>`;
+				if (!rows.length) {
+					html += `<p>${frappe.utils.escape_html(__("Клієнт ще не призначений менеджерам."))}</p>`;
+				} else {
+					const head = MANAGER_COLUMNS.map((c) => `<th>${frappe.utils.escape_html(__(c[1]))}</th>`).join("");
+					const body = rows
+						.map((row) => {
+							const cells = MANAGER_COLUMNS.map((c) => `<td>${frappe.utils.escape_html(cell_text(row, c))}</td>`).join("");
+							return `<tr>${cells}</tr>`;
+						})
+						.join("");
+					html += `<div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+				}
+				field.$wrapper.html(html);
+			},
+		});
+	}
+
 	frappe.ui.form.on("Customer", {
 		refresh(frm) {
 			if (frm.is_new()) return;
 			const group = __("Обдзвін");
 			frm.add_custom_button(__("Записати дзвінок"), () => load_dicts((d) => open_call_dialog(frm, d)), group);
 			frm.add_custom_button(__("Зняти з продзвону"), () => load_dicts((d) => open_release_dialog(frm, d)), group);
+			render_managers_tab(frm);
 			if (frappe.user.has_role("System Manager")) {
 				frm.add_custom_button(__("Погодження УВ"), () => load_dicts((d) => open_review_dialog(frm, d)), group);
 			}

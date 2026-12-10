@@ -1,0 +1,66 @@
+"""Персональні колонки рядків «Менеджери клієнта» (TZ-01 §6.3, принцип 3 Migration Oktools).
+
+Рядок Customer Manager персональний: менеджер бачить тільки свій рядок, адмін — усі.
+Захист у три місця:
+- get_manager_rows — API вкладки «По менеджерах» (адмін — усі, менеджер — свій, тільки читання);
+- strip_foreign_rows (onload) — з документа Customer для не-адміна йдуть персональні значення тільки його рядка;
+- restore_foreign_rows (validate) — збереження форми не затирає чужі значення і не змінює склад менеджерів.
+"""
+
+import frappe
+from frappe import _
+
+from .call_workflow import is_admin
+from .install import CUSTOMER_MANAGER_CUSTOM_FIELDS
+
+ROW_DOCTYPE = "Customer Manager"
+PERSONAL_FIELDS = tuple(f["fieldname"] for f in CUSTOMER_MANAGER_CUSTOM_FIELDS)
+
+
+def _rows_from_db(customer):
+    return frappe.get_all(
+        ROW_DOCTYPE,
+        filters={"parent": customer, "parenttype": "Customer"},
+        fields=["name", "user", *PERSONAL_FIELDS],
+        order_by="creation asc",
+    )
+
+
+@frappe.whitelist()
+def get_manager_rows(customer):
+    """Рядки клієнта для вкладки «По менеджерах». Адмін — усі, менеджер — тільки свій."""
+    frappe.get_doc("Customer", customer).check_permission("read")
+    rows = _rows_from_db(customer)
+    if not is_admin():
+        rows = [r for r in rows if r.user == frappe.session.user]
+    return rows
+
+
+def strip_foreign_rows(doc, method=None):
+    """onload: не-адмін бачить персональні значення тільки свого рядка."""
+    if is_admin():
+        return
+    me = frappe.session.user
+    for row in doc.get("managers") or []:
+        if row.user != me:
+            for field in PERSONAL_FIELDS:
+                row.set(field, None)
+
+
+def restore_foreign_rows(doc, method=None):
+    """validate: не-адмін не змінює склад менеджерів і не править чужі рядки."""
+    if doc.is_new() or is_admin():
+        return
+    saved = {r.user: r for r in _rows_from_db(doc.name)}
+    form_users = [r.user for r in doc.get("managers") or []]
+    if set(form_users) != set(saved):
+        frappe.throw(
+            _("Змінювати список менеджерів клієнта може тільки адміністратор."),
+            frappe.PermissionError,
+        )
+    me = frappe.session.user
+    for row in doc.get("managers") or []:
+        if row.user == me:
+            continue
+        for field in PERSONAL_FIELDS:
+            row.set(field, saved[row.user][field])

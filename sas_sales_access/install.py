@@ -131,6 +131,19 @@ CUSTOMER_CUSTOM_FIELDS = [
         "options": "Customer Manager",
         "insert_after": "account_manager",
     },
+    {
+        # Вкладка «По менеджерах» (TZ-01 §6.3): персональні колонки, рендер у public/js/customer.js.
+        "fieldname": "managers_tab",
+        "label": "По менеджерах",
+        "fieldtype": "Tab Break",
+        "insert_after": "connections_tab",
+    },
+    {
+        "fieldname": "managers_by_manager",
+        "label": "По менеджерах",
+        "fieldtype": "HTML",
+        "insert_after": "managers_tab",
+    },
 ]
 
 # День народження — на рівні контакту (рішення 2026-12-10). Поле Customer.birthday лишається як legacy.
@@ -213,11 +226,20 @@ CUSTOMER_MANAGER_CUSTOM_FIELDS = [
     {"fieldname": "removal_reason", "label": "Причина зняття", "fieldtype": "Select", "options": _select(REMOVAL_REASONS), "insert_after": "next_call_date"},
 ]
 
+# Колонки таблиці «Менеджери клієнта» в картці Customer (компактний набір; повний — у вкладці «По менеджерах»).
+CUSTOMER_MANAGER_LIST_FIELDS = ("customer_journey", "next_call_date", "last_contact_date", "cluster")
+
 
 def ensure_customer_manager_base():
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
     create_custom_fields({"Customer Manager": CUSTOMER_MANAGER_CUSTOM_FIELDS}, ignore_validate=True)
+    # create_custom_fields не оновлює вже створені поля: синхронізуємо видимість у таблиці.
+    for f in CUSTOMER_MANAGER_CUSTOM_FIELDS:
+        cf = f"Customer Manager-{f['fieldname']}"
+        want = 1 if f["fieldname"] in CUSTOMER_MANAGER_LIST_FIELDS else 0
+        if frappe.db.exists("Custom Field", cf) and frappe.db.get_value("Custom Field", cf, "in_list_view") != want:
+            frappe.db.set_value("Custom Field", cf, "in_list_view", want)
     frappe.clear_cache(doctype="Customer Manager")
 
 
