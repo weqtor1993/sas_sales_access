@@ -99,6 +99,15 @@ class TestCallWorkflow(IntegrationTestCase):
         cw.record_call(self.customer.name, "НБ", next_call_date=self._future(1))
         self.assertEqual(self._row().last_contact_date, before)
 
+    def test_quick_buttons_create_entry_without_text(self):
+        # TZ-01 §6.4: НБ / поза зоною / збив створюють запис без тексту, дата обов'язкова.
+        self.assertEqual(cw.get_call_dictionaries()["quick_results"], ["НБ", "поза зоною", "збив"])
+        for result in cw.d.QUICK_RESULTS:
+            cw.record_call(self.customer.name, result, next_call_date=self._future())
+        entries = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["result", "text"])
+        self.assertEqual(sorted(e.result for e in entries), sorted(cw.d.QUICK_RESULTS))
+        self.assertTrue(all(not e.text for e in entries))
+
     def test_talk_requires_text(self):
         with self.assertRaises(frappe.ValidationError):
             cw.record_call(self.customer.name, "розмова", next_call_date=self._future())

@@ -44,27 +44,39 @@ frappe.provide("sas.calls");
 			],
 			primary_action_label: __("Зберегти"),
 			primary_action(values) {
-				frappe.call({
-					method: "sas_sales_access.call_workflow.record_call",
-					args: {
-						customer: frm.doc.name,
-						result: values.result,
-						text: values.text,
-						next_call_date: values.next_call_date,
-						customer_journey: values.customer_journey || null,
-						funnel_stage: values.funnel_stage || null,
-						competitor: values.competitor || null,
-					},
-					freeze: true,
-					callback() {
-						dialog.hide();
-						frm.reload_doc();
-						frappe.show_alert({ message: __("Дзвінок записано"), indicator: "green" });
-					},
-				});
+				submit_call(frm, dialog, values);
 			},
 		});
+		// Швидкі кнопки (TZ-01 §6.4): запис без тексту, дата наступного дзвінка — з поля вище.
+		(d.quick_results || []).forEach((result) => {
+			dialog.add_custom_action(__(result), () => {
+				const values = dialog.get_values();
+				if (!values) return; // get_values уже показав, яке поле порожнє
+				submit_call(frm, dialog, Object.assign({}, values, { result: result, text: null }));
+			});
+		});
 		dialog.show();
+	}
+
+	function submit_call(frm, dialog, values) {
+		frappe.call({
+			method: "sas_sales_access.call_workflow.record_call",
+			args: {
+				customer: frm.doc.name,
+				result: values.result,
+				text: values.text || null,
+				next_call_date: values.next_call_date,
+				customer_journey: values.customer_journey || null,
+				funnel_stage: values.funnel_stage || null,
+				competitor: values.competitor || null,
+			},
+			freeze: true,
+			callback() {
+				dialog.hide();
+				frm.reload_doc();
+				frappe.show_alert({ message: __("Дзвінок записано"), indicator: "green" });
+			},
+		});
 	}
 
 	function open_release_dialog(frm, d) {
