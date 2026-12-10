@@ -1,10 +1,11 @@
 # sas_sales_access
 
-Застосунок для ERPNext v16 + Frappe CRM. Менеджери бачать тільки свої угоди, ліди
-та історію комунікацій по них. Клієнт один на всіх, а угоди розділені по менеджерах.
+Застосунок для ERPNext v16: база клієнтів, призначення менеджерам і воркфлов обдзвону.
+Клієнт один на всіх (Customer). Персональні дані обдзвону — на рядку «клієнт–менеджер»
+(Customer.managers → DocType `Customer Manager`), тому менеджер бачить тільки свої.
 
-**Статус:** версія 0.1.0. Працює в образі `sas-erp:0.1.0`, 8/8 тестів проходять,
-перевірено після `--force-recreate`. Ліцензія не вибрана (`pyproject.toml`).
+**Статус:** версія 0.1.0. CRM Frappe не використовується (видалено). Тести:
+`bench --site frontend run-tests --app sas_sales_access`.
 
 Репозиторій: https://github.com/weqtor1993/sas_sales_access (зараз приватний).
 
@@ -23,8 +24,8 @@
 | Запустити стек | `cd "D:\Розробка SAS\crm\frappe_docker"` → `docker compose -f pwd.yml up -d` |
 | Зупинити (дані зберігаються) | `docker compose -f pwd.yml down` |
 | Перевірити застосунок | `docker exec frappe_docker-backend-1 bash -c "cd /home/frappe/frappe-bench && bench --site frontend list-apps"` |
-| Відкрити CRM | http://localhost:8081 |
 | Додати менеджера | Users → створити користувача → роль `SAS Sales Manager` (+ `Sales User`) |
+| Призначити клієнта | Картка Customer → «Менеджери клієнта» (тільки System Manager) |
 
 ## Оновлення коду
 
@@ -35,6 +36,9 @@
 3. Змінити `image:` у `pwd.yml` на новий тег (зараз `sas-erp:0.1.0`) і виконати `up -d`.
 4. Виконати `bench --site frontend migrate` (запускає `after_migrate` і patches).
 5. Перевірити тестами: `bench --site frontend run-tests --app sas_sales_access`.
+
+Для швидкої перевірки без збірки образу: `docker cp` пакета в `apps/sas_sales_access/sas_sales_access/`,
+потім `migrate`, `build --app sas_sales_access` і `clear-cache`. Це не замінює збірку образу.
 
 ## Збірка образу
 
@@ -58,35 +62,29 @@ docker build --no-cache --build-arg=FRAPPE_PATH=https://github.com/frappe/frappe
 і виконати `up -d`. Дані сайту лежать у томах `sites` і `db-data`. Бекап:
 `bench --site frontend backup --with-files`. Сайт треба відновлювати з бекапу, а не створювати заново.
 
-## Ролі та видимість
+## Модель і видимість
 
-- Роль `SAS Sales Manager` створюється автоматично. Призначайте її менеджерам, які мають бачити
-  тільки свої угоди. Адмінам і `System Manager` обмеження не діють.
-- Угода (`CRM Deal`) і Lead видимі, якщо `deal_owner` (`lead_owner`) = користувач або на нього є
-  відкрите призначення ToDo.
-- Дзвінки, нотатки, задачі і листи видимі, лише якщо прив'язані до видимої угоди або видимого Lead.
-  Усе, прив'язане до Organization / Contact, для обмежених менеджерів закрите.
-- **Передача угоди колезі** = призначення йому угоди в CRM. Це змінює власника, тому старий
-  власник втрачає доступ. Спільної співвласності в списках немає.
-- CRM створює DocShare власнику угоди. Frappe додає такі документи в запит через OR, тому
-  застарілі DocShare обходили б правила. `handlers.py` тримає DocShare у відповідності з
-  власником і відкритими призначеннями.
+- **Клієнт** (`Customer`) — спільний. Менеджер бачить клієнта, якщо його email є в «Менеджери клієнта»
+  (`customer_assignment.py`). Призначати може тільки System Manager.
+- **Персональні дані** — рядок `Customer Manager` (одна строка на пару клієнт–менеджер): Customer Journey,
+  воронка, конкурент, дата наступного дзвінка (завдання), останній контакт, причина зняття, кластер тощо.
+  Поля описано в `install.py` (`CUSTOMER_MANAGER_CUSTOM_FIELDS`).
+- **Історія дзвінків** — `SAS Call Log Entry`. Менеджер бачить тільки свої записи, адмін — усі
+  (`call_workflow.py`, `hooks.py`).
+- **Воркфлов** (`call_workflow.py`): `record_call` (дзвінок), `release_from_calls` (зняття з продзвону
+  А/Б/В), `review_uv` (погодження УВ адміном). Прямі правки статусів зняття менеджером відсікає
+  `CustomerManager.validate`.
+- **Звіти:** «Продзвін» (черга, менеджер бачить свої рядки), «УВ-черга» (тільки адмін).
+- Адміністратор і `System Manager` обмежень не мають.
 
 ## Усунення несправностей
 
 | Симптом | Причина | Що зробити |
 |---|---|---|
-| Менеджер бачить чужі угоди або DocShare не прибирається | Хуки застосунку не підхоплені | Перевірити `sites/apps.txt` (має містити `sas_sales_access`), потім `bench --site frontend clear-cache` |
-| `apps.txt` без `sas_sales_access` | Том `sites` має старий список застосунків | Додати рядок у `sites/apps.txt` і очистити кеш; у майбутньому це вирішує образ |
-| Тести падають з «unexpectedly found» | Залишки даних або DocShare з попередніх прогонів | Перевірити БД, видалити тестові записи `sas-test-*` |
+| Менеджер бачить чужого клієнта | Не застосовано хуки або нема рядка | Перевірити `sites/apps.txt` (має містити `sas_sales_access`), `clear-cache` |
+| `bench` падає з `No module named 'X'` | У `sites/apps.txt` є застосунок, якого немає в `apps/` | Прибрати рядок з `sites/apps.txt` (бекап перед змінами) |
+| Тести падають з «unexpectedly found» | Залишки даних з попередніх прогонів | Видалити тестові записи `sas-test-*` і `SAS Test *` |
 | Збірка падає з `EOF` на кроці `bench init` | Docker VM без пам'яті | Перевірити `.wslconfig`, перезапустити Docker Desktop |
-| `CRM Deal` не має поля `deal_owner` після оновлення CRM | Змінилася схема CRM | Оновити `OWNER_FIELD` і `ACTIVITY_REF_FIELDS` у `permissions.py` |
-
-## Перевірка назв полів (CRM v16)
-
-- `CRM Deal` / `CRM Lead`: `deal_owner` / `lead_owner`
-- `FCRM Note`, `CRM Call Log`, `CRM Task`: `reference_doctype`, `reference_docname`
-- `Communication`: `reference_doctype`, `reference_name`
 
 ## Тести
 
@@ -95,25 +93,32 @@ bench --site frontend set-config allow_tests true
 bench --site frontend run-tests --app sas_sales_access
 ```
 
-Файл: `sas_sales_access/tests/test_permissions.py`, 8 тестів. Покривають: видимість угод, лідів
-і нотаток; прямий доступ; таймлайн CRM для чужої угоди (`get_activities`) відхиляється;
-передача угоди через призначення; адміністратор бачить усе.
+- `tests/test_customer_assignment.py` — призначення менеджерів і видимість клієнта.
+- `tests/test_call_workflow.py` — дзвінок, зняття, УВ, валідація рядка, кластер, черга, видимість історії, звіти.
+- `tests/test_contact_birthday.py` — день народження на контакті.
 
 ## Карта файлів
 
+Пакет `sas_sales_access/` (у репозиторії — `sas_sales_access/sas_sales_access/`):
+
 | Файл | Призначення |
 |---|---|
-| `sas_sales_access/hooks.py` | Реєстрація застосунку, залежності, хуки дозволів і подій |
-| `sas_sales_access/permissions.py` | Правила видимості для менеджерів |
-| `sas_sales_access/handlers.py` | Синхронізація DocShare з власником і призначеннями |
-| `sas_sales_access/install.py` | Створення ролі при install і migrate |
-| `sas_sales_access/patches.txt` | Міграції даних (один раз) |
-| `sas_sales_access/tests/test_permissions.py` | Інтеграційні тести |
+| `hooks.py` | Реєстрація, хуки дозволів, `doctype_js` для картки клієнта |
+| `install.py` | Поля Customer, Customer Manager, Contact; ролі, групи, сфери (після install і migrate) |
+| `dictionaries.py` | Словники обдзвону (значення з `docs/reference/dictionaries.md`) |
+| `customer_assignment.py` | Призначення менеджерів, фільтр списку і доступ до картки |
+| `call_workflow.py` | Воркфлов обдзвону, кластер, черга, права на історію, довідники для форм |
+| `brain_sheets_import.py`, `sheets_export.py`, `name_parser.py` | Обмін з Google-таблицями BRAIN (див. TZ-02) |
+| `patches.txt`, `patches/v0_1/` | Одноразові міграції даних |
+| `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry` |
+| `sas_sales_access/report/` | Звіти «Продзвін» і «УВ-черга» |
+| `public/js/customer.js` | Кнопки обдзвону в картці клієнта |
 | `deploy/apps.json.example` | Приклад списку застосунків для збірки |
 
 ## Обмеження
 
-- Листи (`Communication`) додатково фільтрує Frappe за email-акаунтами користувача. Менеджер без
-  прив'язаного email-акаунту може не бачити листів узагалі. Це не перевірено на живих даних.
-- Імпорт клієнтської бази з Google Sheets з автоматичним призначенням угод менеджерам не реалізований.
-- Роль призначається вручну.
+- Міграція персональних даних з таблиць менеджерів (M1–M8, TZ-01 §7) ще не реалізована.
+- Інлайн-редагування «завдання» і «конкурент» у звіті «Продзвін» ще не зроблено (TZ-01 T15).
+- Вкладка «По менеджерах» у картці клієнта ще не зроблена (TZ-01 T18).
+- Налаштування зон колонок (`SAS Column Settings`, TZ-01 T04) ще не зроблено.
+- Імпорт з Google Sheets створює рядки `Customer Manager` лише з призначенням (персональні поля порожні). Перенос персональних значень з таблиць — окрема міграція (див. вище).
