@@ -147,6 +147,16 @@ class TestCallHistory(IntegrationTestCase):
         ids = [r.name for r in first["rows"]] + [r.name for r in second["rows"]]
         self.assertEqual(len(set(ids)), 7)
 
+    def test_manager_filter_for_column(self):
+        # колонка менеджера в «По менеджерах»: лише записи по його рядку
+        self._seed()
+        frappe.set_user("Administrator")
+        cw.admin_add_note(self.customer.name, self.a, "інше", "нотатка на рядок A")
+        rows = cw.get_call_history(self.customer.name, manager=self.a)["rows"]
+        self.assertTrue(rows)
+        self.assertTrue(all(r.manager == self.a for r in rows))
+        self.assertEqual(len(rows), 3)  # два записи менеджера A + нотатка адміна на його рядок
+
     def test_page_size_is_capped(self):
         frappe.set_user("Administrator")
         result = cw.get_call_history(self.customer.name, page_length=10_000)

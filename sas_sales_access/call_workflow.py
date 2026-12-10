@@ -423,9 +423,10 @@ HISTORY_MAX_PAGE_SIZE = 50
 
 
 @frappe.whitelist()
-def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
+def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE, manager=None):
     """Записи історії по клієнту, найновіші першими. Менеджер — тільки свої (автор), адмін — усі.
 
+    manager: лише записи по рядку цього менеджера (колонка таблиці «По менеджерах», TZ-04 v1.2).
     Сторінка: start і page_length; has_more — чи є ще записи після цієї сторінки.
     """
     frappe.get_doc("Customer", customer).check_permission("read")
@@ -436,6 +437,8 @@ def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE):
     filters = {"customer": customer}
     if not is_admin(user):
         filters["author"] = user
+    if manager:
+        filters["manager"] = manager
 
     rows = frappe.get_all(
         LOG_DOCTYPE,

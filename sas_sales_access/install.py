@@ -164,26 +164,26 @@ CUSTOMER_CUSTOM_FIELDS = [
         "insert_after": "acquired_date",
     },
     {
-        # Менеджери клієнта: рівноправні, кілька. Видимість для SAS Sales Manager — customer_assignment.py.
-        "fieldname": "managers",
-        "label": "Менеджери клієнта",
-        "fieldtype": "Table MultiSelect",
-        "options": "Customer Manager",
-        "insert_after": "account_manager",
+        # Історія дзвінків — першим блоком у «Огляді» (TZ-04 v1.2), рендер у public/js/customer.js.
+        "fieldname": "call_history_html",
+        "label": "Історія дзвінків",
+        "fieldtype": "HTML",
+        "insert_after": "overview_tab",
     },
     {
-        # Блок «Записати дзвінок» у «Огляді» (TZ-04 T03), рендер у public/js/customer.js.
+        # Блок «Записати дзвінок» у «Огляді», другим (TZ-04 T03 / v1.2), рендер у public/js/customer.js.
         "fieldname": "call_block_html",
         "label": "Записати дзвінок",
         "fieldtype": "HTML",
-        "insert_after": "overview_html",
+        "insert_after": "call_history_html",
     },
     {
-        # Вкладка «По менеджерах» (TZ-04 R-9): тільки System Manager, другою за порядком (після «Огляд»).
+        # Вкладка «По менеджерах» (TZ-04 R-9): тільки System Manager, другою за порядком.
+        # Стоїть після «Огляд» (overview_html = «Активності» ERPNext).
         "fieldname": "managers_tab",
         "label": "По менеджерах",
         "fieldtype": "Tab Break",
-        "insert_after": "call_block_html",
+        "insert_after": "overview_html",
         "depends_on": "eval:frappe.user.has_role('System Manager')",
     },
     {
@@ -191,6 +191,15 @@ CUSTOMER_CUSTOM_FIELDS = [
         "label": "По менеджерах",
         "fieldtype": "HTML",
         "insert_after": "managers_tab",
+    },
+    {
+        # Менеджери клієнта: рівноправні, кілька. Видимість для SAS Sales Manager — customer_assignment.py.
+        # v1.2: у вкладці «По менеджерах» (не в «Огляді»).
+        "fieldname": "managers",
+        "label": "Менеджери клієнта",
+        "fieldtype": "Table MultiSelect",
+        "options": "Customer Manager",
+        "insert_after": "managers_by_manager",
     },
 ]
 
@@ -218,6 +227,8 @@ CUSTOMER_PROPERTY_SETTERS = [
     ("ad_channel", "label", "Рекламний канал (застаріле, див. менеджера)", "Data"),
     ("acquired_date", "read_only", "1", "Check"),
     ("acquired_date", "label", "Дата знайомства (застаріле, див. менеджера)", "Data"),
+    # «Менеджер клієнта» (account_manager) — дублює «Менеджери клієнта». Приховано, дані не видаляємо (TZ-04 v1.2).
+    ("account_manager", "hidden", "1", "Check"),
 ]
 
 # Пошук клієнта (форма замовлення / ручне створення) за телефоном і ЄДРПОУ/ІПН.
