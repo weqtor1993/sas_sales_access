@@ -43,35 +43,26 @@ def after_migrate():
 # Розкладка вкладок (TZ-04 v1.3, порядок власника). Блоки «Огляду» — по порядку зверху вниз.
 # Адреса та контакти (вкладка «Address & Contact» ERPNext), переносяться в «Огляд» блоком 2 (TZ-04 v1.4).
 # Телефон і email — тут, менеджер бачить їх на сторінці дзвінка.
-ADDRESS_CONTACT_FIELDS = [
-    "address_contacts", "address_html", "column_break1", "contact_html",
-    "primary_address_and_contact_detail", "column_break_26", "customer_primary_address", "primary_address",
-    "column_break_nwor", "customer_primary_contact", "mobile_no", "email_id", "first_name", "last_name",
-]
+# Розкладка «Огляду» — ТОЧНО як налаштував власник в адмінці (знімок field_order зі стенду, 2026-12-10).
+# Адмін-зміни раніше жили тільки в БД і перезаписувалися б при migrate; тепер вони в коді.
+# Розділові секції ov_sec_2 і ov_sec_6 у збереженому порядку відсутні — навмисно (так налаштовано).
 OVERVIEW_LAYOUT = [
-    # Блок 1: дві колонки. Ліворуч назва, тип, група; праворуч територія, псевдонім, дата знайомства.
     "ov_sec_1", "customer_name", "customer_type", "customer_group", "ov_col_1",
-    "territory", "alias", "acquired_date", "call_ad_channel_html",
-    # Блок 2: адреса та контакти (ERPNext, перенесено з вкладки «Address & Contact»).
-    "ov_sec_2", *ADDRESS_CONTACT_FIELDS,
-    # Блок 3 (TZ-04 v1.5): без колонок. CJ, воронка, конкурент — кожне окремим рядком на всю ширину; далі сфера.
-    "ov_sec_3", "call_fields_html", "call_funnel_html", "call_competitor_html", "sphere",
-    # Блок 4: дві колонки. Ліворуч історія; праворуч резюме (TZ-04 v1.5).
-    "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html",
-    # Блок 4б: завдання (наступний дзвінок) — окремий блок на всю ширину (TZ-04 v1.5).
-    "ov_sec_6", "call_task_html",
-    # Блок 5: активності (огляд продажів ERPNext).
+    "territory", "alias", "acquired_date",
+    "primary_address_and_contact_detail", "column_break_26", "contact_html", "column_break_nwor",
+    "customer_primary_contact", "mobile_no", "email_id", "first_name", "last_name",
+    "address_contacts", "address_html", "column_break1", "customer_primary_address", "primary_address",
+    "ov_sec_3", "call_fields_html", "call_funnel_html", "call_competitor_html", "custom_column_break_pmpte",
+    "call_ad_channel_html", "sphere",
+    "ov_sec_4", "call_history_html", "ov_col_3", "call_block_html", "call_task_html",
     "ov_sec_5", "overview_html",
-    # Блок 5: значення за замовчуванням (ERPNext, Деталі → Огляд).
     "section_break_hwkr", "default_currency", "default_bank_account", "column_break_yvyu",
     "default_price_list", "payment_terms",
-    # Блок 6: бали лояльності (ERPNext, Деталі → Огляд).
     "loyalty_points_tab", "loyalty_program", "column_break_54", "loyalty_program_tier",
-    # Колонка блоку 3 більше не потрібна: приховано, щоб не ділила блоки навпіл (TZ-04 v1.5).
     "ov_col_2",
 ]
 # Вкладка «По менеджерах»: таблиця «Менеджери клієнта» — на початку (власник).
-MANAGERS_LAYOUT = ["managers_tab", "managers", "managers_by_manager"]
+MANAGERS_LAYOUT = ["managers_tab", "column_break0", "managers", "image", "naming_series", "managers_by_manager"]
 
 
 def ensure_customer_overview_order():
@@ -233,6 +224,12 @@ CUSTOMER_CUSTOM_FIELDS = [
         "insert_after": "overview_tab",
     },
     {
+        # Розрив колонки в блоці 3 (створено в адмінці; тепер у коді): праворуч рекламний канал і сфера.
+        "fieldname": "custom_column_break_pmpte",
+        "fieldtype": "Column Break",
+        "insert_after": "call_competitor_html",
+    },
+    {
         # Історія дзвінків — блок 3, ліва колонка.
         "fieldname": "call_history_html",
         "label": "Історія дзвінків",
@@ -311,6 +308,34 @@ CUSTOMER_PROPERTY_SETTERS = [
     ("account_manager", "hidden", "1", "Check"),
     # Вкладка «Address & Contact» порожня після переносу в «Огляд» (TZ-04 v1.4). Поля не видаляємо.
     ("contact_and_address_tab", "hidden", "1", "Check"),
+    # Ручні налаштування адмінки (знімок зі стенду 2026-12-10): назви блоків, згортання, колонки списку.
+    ("ov_sec_1", "label", "Основна інформація", "Data"),
+    ("ov_sec_1", "collapsible", "1", "Check"),
+    ("ov_sec_3", "label", "Статуси", "Data"),
+    ("ov_sec_4", "label", "Дзвінки", "Data"),
+    ("ov_sec_5", "label", "Активності", "Data"),
+    ("ov_sec_5", "collapsible", "1", "Check"),
+    ("section_break_hwkr", "label", "Налаштування клієнта", "Data"),
+    ("section_break_hwkr", "collapsible", "1", "Check"),
+    ("address_contacts", "label", "Адреса", "Data"),
+    ("address_contacts", "collapsible", "1", "Check"),
+    ("primary_address_and_contact_detail", "label", "Контакти", "Data"),
+    ("primary_address_and_contact_detail", "collapsible", "1", "Check"),
+    ("primary_address_and_contact_detail", "in_preview", "1", "Check"),
+    ("call_fields_html", "label", "Статус дзвінка", "Data"),
+    ("call_fields_html", "allow_in_quick_entry", "0", "Check"),
+    ("call_fields_html", "in_preview", "0", "Check"),
+    ("call_block_html", "label", "Записати дзвінок", "Data"),
+    ("loyalty_points_tab", "label", "Програма лояльності", "Data"),
+    ("column_break0", "width", "100%", "Data"),
+    ("naming_series", "hidden", "1", "Check"),
+    ("naming_series", "reqd", "0", "Check"),
+    ("customer_name", "in_list_view", "1", "Check"),
+    ("customer_name", "in_preview", "1", "Check"),
+    ("customer_type", "in_list_view", "1", "Check"),
+    ("customer_group", "in_list_view", "1", "Check"),
+    ("territory", "in_list_view", "1", "Check"),
+    ("default_currency", "in_list_view", "1", "Check"),
 ]
 
 # Пошук клієнта (форма замовлення / ручне створення) за телефоном і ЄДРПОУ/ІПН.
