@@ -4,6 +4,8 @@
 Так після переустановки або переносу на сервер стан буде однаковим.
 """
 
+import json
+
 import frappe
 
 from .customer_assignment import RESTRICTED_ROLE
@@ -31,6 +33,44 @@ def after_migrate():
     ensure_customer_manager_base()
     ensure_spheres()
     ensure_customer_groups()
+    ensure_selling_calls_menu()
+
+
+# Пункт «Продзвін» у воркспейсі «Selling» (меню «Клієнти», TZ-01 §6.2).
+# Картка «Обдзвін» вставляється перед «Sales Team Reports». Ідемпотентно: повторний migrate нічого не дублює.
+CALLS_CARD = "Обдзвін"
+CALLS_REPORT = "Продзвін"
+CALLS_BEFORE_CARD = "Sales Team Reports"
+
+
+def ensure_selling_calls_menu():
+    if not frappe.db.exists("Workspace", "Selling") or not frappe.db.exists("Report", CALLS_REPORT):
+        return
+    ws = frappe.get_doc("Workspace", "Selling")
+    if any(l.type == "Card Break" and l.label == CALLS_CARD for l in ws.links):
+        return
+    pos = next((i for i, l in enumerate(ws.links) if l.type == "Card Break" and l.label == CALLS_BEFORE_CARD), None)
+    if pos is None:
+        return
+
+    ws.append("links", {"label": CALLS_CARD, "type": "Card Break"})
+    ws.append("links", {"label": CALLS_REPORT, "type": "Link", "link_type": "Report", "link_to": CALLS_REPORT})
+    links = list(ws.links)
+    new_rows = links[-2:]
+    ws.links = links[:pos] + new_rows + links[pos:-2]
+    for i, link in enumerate(ws.links, 1):
+        link.idx = i
+
+    blocks = json.loads(ws.content or "[]")
+    bpos = next(
+        (i for i, b in enumerate(blocks) if b.get("type") == "card" and (b.get("data") or {}).get("card_name") == CALLS_BEFORE_CARD),
+        None,
+    )
+    if bpos is not None:
+        blocks.insert(bpos, {"id": "sas-calls-card", "type": "card", "data": {"card_name": CALLS_CARD, "col": 4}})
+        ws.content = json.dumps(blocks, ensure_ascii=False)
+
+    ws.save(ignore_permissions=True)
 
 
 # Групи клієнтів: ТОВ — юрособа, ФОП — підприємець, ФО — фізична особа.
