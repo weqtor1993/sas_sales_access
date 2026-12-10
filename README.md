@@ -33,7 +33,7 @@
 
 1. Внести зміни в `sas_sales_access`, закомітити, запушити в `master`.
 2. Перезібрати образ (див. «Збірка образу» нижче).
-3. Змінити `image:` у `pwd.yml` на новий тег (зараз `sas-erp:0.1.0`) і виконати `up -d`.
+3. Змінити `image:` у `pwd.yml` на новий тег (зараз `sas-erp:0.1.1`) і виконати `up -d`.
 4. Виконати `bench --site frontend migrate` (запускає `after_migrate` і patches).
 5. Перевірити тестами: `bench --site frontend run-tests --app sas_sales_access`.
 
