@@ -94,10 +94,13 @@ def start_sheets_job(mode, sheet_id, dry_run=True):
     )
     job.insert(ignore_permissions=True)
     frappe.db.commit()
+    # ВАЖЛИВО: `job_name` — зарезервований параметр frappe.enqueue (ім'я задачі в черзі),
+    # він НЕ передається методу. Аргумент задачі — `job_doc` (інакше execute_job падає
+    # з «missing 1 required positional argument» і Job залишається Queued назавжди).
     frappe.enqueue(
         "sas_sales_access.api.run_sheets_job",
-        job_name=job.name,
         queue="long",
+        job_doc=job.name,
     )
     return {"job": job.name}
 
@@ -122,14 +125,17 @@ def get_sheets_job_status(job):
     }
 
 
-def run_sheets_job(job_name):
+def run_sheets_job(job_doc):
     """Фонова функція задачі (§3.3): виконує імпорту/експорту і записує результат.
 
     Успіх → status=Done, report=JSON звіту. Виняток → status=Error, error_message
     (без трейсбеку). frappe.db.commit() у будь-якому випадку — інакше статус не
     побачить інший процес.
+
+    Ім'я параметра — `job_doc`, а НЕ `job_name`: `job_name` перехоплює сам
+    frappe.enqueue і до методу не потрапляє (баг 2026-12-11).
     """
-    job = frappe.get_doc(JOB_DOCTYPE, job_name)
+    job = frappe.get_doc(JOB_DOCTYPE, job_doc)
     try:
         job.db_set("status", "Running")
         job.db_set("started_on", frappe.utils.now())
@@ -145,7 +151,7 @@ def run_sheets_job(job_name):
         job.db_set("report", json.dumps(report, ensure_ascii=False, default=str))
     except Exception as e:
         # Текст помилки — у Job; трейсбек лишається в логах воркера.
-        frappe.log_error(frappe.get_traceback(), f"SAS Sheets Sync Job {job_name}")
+        frappe.log_error(frappe.get_traceback(), f"SAS Sheets Sync Job {job_doc}")
         job.db_set("status", "Error")
         job.db_set("error_message", str(e)[:500])
     finally:

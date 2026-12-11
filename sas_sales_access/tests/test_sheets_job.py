@@ -195,6 +195,26 @@ class TestSheetsJob(IntegrationTestCase):
         enqueue.assert_called_once()
         self.assertEqual(enqueue.call_args.kwargs.get("queue"), "long")
 
+    def test_enqueue_kwargs_reach_run_sheets_job(self):
+        # Регресія 2026-12-11: `job_name` — зарезервований параметр frappe.enqueue,
+        # метод його не отримує (execute_job падає з TypeError, Job лишається Queued).
+        # Перевіряємо, що kwargs для execute_job сумісні із сигнатурою run_sheets_job.
+        import inspect
+
+        frappe.set_user("Administrator")
+        with patch.object(api.frappe, "enqueue") as enqueue:
+            result = api.start_sheets_job("import", "fake-sheet-id", dry_run=True)
+        kwargs = dict(enqueue.call_args.kwargs)
+        # params, які frappe.enqueue перехоплює сам (не передаються методу):
+        reserved = set(inspect.signature(api.frappe.enqueue).parameters) - {"kwargs"}
+        method_kwargs = {k: v for k, v in kwargs.items() if k not in reserved}
+        self.assertEqual(method_kwargs.get("job_doc"), result["job"])
+        params = inspect.signature(api.run_sheets_job).parameters
+        self.assertIn("job_doc", params)
+        # кожен kwarg методу має відповідний параметр у run_sheets_job:
+        for key in method_kwargs:
+            self.assertIn(key, params)
+
     def test_concurrent_job_blocked(self):
         # §3.3.1: поки є задача Queued/Running — нова кидає ValidationError.
         frappe.set_user("Administrator")
