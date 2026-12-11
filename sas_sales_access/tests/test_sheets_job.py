@@ -136,7 +136,8 @@ class TestSheetsJob(IntegrationTestCase):
                     ],
                 }
             ).insert(ignore_permissions=True, set_name=CONTACT_ID)
-        frappe.db.commit()
+        # БЕЗ frappe.db.commit() тут: commit у тестах закомітив би фікстури
+        # в бойову базу (регресія 2026-12-11).
 
     @classmethod
     def tearDownClass(cls):
@@ -156,6 +157,12 @@ class TestSheetsJob(IntegrationTestCase):
         # Прибрати активні задачі попередніх тестів (§3.3.1).
         for name in frappe.get_all("SAS Sheets Sync Job", pluck="name"):
             frappe.delete_doc("SAS Sheets Sync Job", name, force=True, ignore_permissions=True)
+        # run_sheets_job робить frappe.db.commit() — у тестах це закомітило б
+        # фікстури в бойову базу (регресія 2026-12-11). Commit вимикаємо;
+        # без нього статуси лишаються видимими всередині тестової транзакції.
+        self._commit_patch = patch.object(frappe.db, "commit")
+        self._commit_patch.start()
+        self.addCleanup(self._commit_patch.stop)
         self._sheet = None
 
     def open_by_key(self, key):

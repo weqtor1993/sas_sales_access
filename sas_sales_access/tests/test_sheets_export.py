@@ -5,6 +5,8 @@ Google-таблицю емулює FakeSheet: жодного звернення 
 колонки не експортуються, мітка «Синхронізовано з ERP», dry-run без запису.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -140,6 +142,11 @@ class TestExportSheets(IntegrationTestCase):
         super().tearDownClass()
 
     def setUp(self):
+        # export_sheets робить frappe.db.commit() — у тестах це закомітило б
+        # фікстури в бойову базу (регресія 2026-12-11). Commit вимикаємо.
+        self._commit_patch = patch.object(frappe.db, "commit")
+        self._commit_patch.start()
+        self.addCleanup(self._commit_patch.stop)
         self._sheet = None
         sheets_export._get_client = lambda: self
 

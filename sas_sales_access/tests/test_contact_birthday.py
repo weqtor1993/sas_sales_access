@@ -1,4 +1,5 @@
 import datetime
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -10,6 +11,13 @@ BIRTHDAY = datetime.date(1980, 5, 17)
 
 
 class TestContactBirthday(IntegrationTestCase):
+    def setUp(self):
+        # move_birthdays робить frappe.db.commit() — у тестах це закомітило б
+        # фікстури в бойову базу (регресія 2026-12-11). Commit вимикаємо.
+        self._commit_patch = patch.object(frappe.db, "commit")
+        self._commit_patch.start()
+        self.addCleanup(self._commit_patch.stop)
+
     def test_contact_has_birthday_field(self):
         self.assertTrue(frappe.get_meta("Contact").has_field("birthday"))
 
