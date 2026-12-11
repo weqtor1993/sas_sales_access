@@ -6,13 +6,16 @@
 - Примітка контакту додається в дужках до імені: «Володимир (Абрамівка)», «Володимир (2)».
 - Кілька email у комірці (через перенос рядка) — окремими рядками в Contact Email.
 
-Режими:
-- dry_run=True (за замовчуванням): читає листи, перевіряє рядки, нічого не пише (відкат).
-- wipe=True: перед імпортом видаляє всіх Customer і Contact, прив'язаних до клієнтів.
-  Контакти без жодного клієнта не чіпаються.
+Два режими роботи:
+- `import_sheets()` (TZ-02 §4) — оновлювальний імпорт для кнопки «Імпорт з Google-таблиць в ERP»:
+  нові клієнти НЕ створюються (ID немає в ERP → not_found), порожні комірки не очищають,
+  пишеться лише відмінне, невідомий email менеджера пропускається (skipped_values).
+  dry_run=True (за замовчуванням) — повертає звіт §4.2, нічого не пише ні в ERP, ні в лист.
+- `run()` — первинне наповнення (створює клієнтів і контакти з листа). Лише для CLI/міграції,
+  з кнопки не викликається; `wipe` з кнопки недоступний (§4.3).
 
 Запуск (у контейнері):
-    bench --site frontend execute sas_sales_access.brain_sheets_import.run \
+    bench --site frontend execute sas_sales_access.brain_sheets_import.import_sheets \
         --kwargs "{'sheet_id': '1Xdi...', 'dry_run': True}"
 """
 
@@ -113,6 +116,29 @@ def _managers(cell):
     """Менеджери клієнта з комірки: email через перенос рядка (або ; та кому)."""
     raw = (cell or "").replace(";", "\n").replace(",", "\n")
     return list(dict.fromkeys(m.strip().lower() for m in raw.split("\n") if m.strip()))
+
+
+def _known_managers():
+    """Email користувачів з роллю SAS Sales Manager (нижній регістр)."""
+    from .customer_assignment import RESTRICTED_ROLE
+
+    emails = frappe.db.sql(
+        "select distinct parent from `tabHas Role` where role = %s",
+        (RESTRICTED_ROLE,),
+        pluck=True,
+    )
+    return {e.lower() for e in emails}
+
+
+def _filter_managers(cell, known, skipped):
+    """Менеджери з комірки; невідамий email — у skipped_values, решта лишається (§4.3, §4.5)."""
+    out = []
+    for email in _managers(cell):
+        if email in known:
+            out.append(email)
+        else:
+            skipped.append(email)
+    return out
 
 
 CUSTOMER_NAME_MAX = 140  # ліміт поля «Назва клієнта» в ERPNext
@@ -316,6 +342,260 @@ def run(sheet_id, dry_run=True, wipe=False, wipe_only=False, report_path=None, l
             json.dump(report, f, ensure_ascii=False, indent=2)
     print({k: v for k, v in report.items() if k != "errors"})
     return report
+
+
+# ---- TZ-02 §4: оновлювальний імпорт (кнопка «Імпорт з Google-таблиць в ERP») ----
+
+# Поля клієнта, що оновлюються з листа: (поле ERP, геттер з рядка листа).
+# Персональні поля (рк, CJ, воронка тощо) сюди не входять — їх немає в обміні (columns.md).
+# «Менеджер» і «Синхронізовано з ERP» обробляються окремо (призначення і мітка).
+CLIENT_UPDATE_FIELDS = [
+    ("customer_name", lambda c: (c.get("customer_name") or "").strip()[:CUSTOMER_NAME_MAX]),
+    ("tax_id", lambda c: (c.get("tax_id") or "").strip()),
+    ("territory", lambda c: (c.get("territory") or "").strip()),
+    ("acquired_date", lambda c: _to_iso(c.get("acquired_date"))),
+]
+
+
+def _sphere_values(cell):
+    """Сфери з комірки (перенос рядка) → існуючі значення довідника. Невідома — skipped."""
+    known = set(frappe.db.sql("select name from `tabSphere Of Activity`", pluck=True))
+    out, missing = [], []
+    for value in _lines(cell):
+        if value in known:
+            out.append(value)
+        else:
+            missing.append(value)
+    return out, missing
+
+
+def _contact_fields(row):
+    """Поля контакту з рядка листа: (значення для порівняння/запису)."""
+    first = _contact_name(row) or ""
+    return {
+        "first_name": first[:CUSTOMER_NAME_MAX].rstrip(),
+        "last_name": (row.get("last_name") or "").strip(),
+        "middle_name": (row.get("middle_name") or "").strip(),
+        "note": (row.get("note") or "").strip(),
+        "birthday": _to_iso(row.get("birthday")),
+        "phone": (row.get("phone") or "").strip(),
+        "emails": _split_emails(row.get("email_id")),
+        "is_primary": (row.get("is_primary") or "").strip().lower() == "так",
+    }
+
+
+def _contact_current(contact_id):
+    """Поточні значення контакту з ERP або None, якщо контакту немає."""
+    if not frappe.db.exists("Contact", contact_id):
+        return None
+    doc = frappe.get_doc("Contact", contact_id)
+    phones = [p.phone for p in doc.get("phone_nos") or []]
+    emails = [e.email_id for e in doc.get("email_ids") or []]
+    return {
+        "first_name": (doc.first_name or "").strip(),
+        "last_name": (doc.last_name or "").strip(),
+        "middle_name": (doc.middle_name or "").strip(),
+        "note": (doc.get("note") or "").strip(),
+        "birthday": doc.birthday.isoformat() if doc.birthday else None,
+        "phone": phones[0] if phones else "",
+        "emails": emails,
+        "is_primary": bool(doc.is_primary_contact),
+    }
+
+
+def import_sheets(sheet_id, dry_run=True, report_path=None, limit=None, offset=None):
+    """Оновлювальний імпорт листів BRAIN-клієнти / BRAIN-контакти в ERP (TZ-02 §4).
+
+    Правила (§4.3): нові клієнти не створюються (not_found); порожня комірка не очищає;
+    пишемо лише відмінне; невідомий email менеджера пропускаємо (skipped_values);
+    контакти не створюємо, оновлюємо лише відмінне; wipe з кнопки недоступний.
+    dry_run=True — звіт §4.2 без запису в ERP і без запису в лист.
+    """
+    if isinstance(dry_run, str):
+        dry_run = dry_run.lower() != "false"
+
+    report = {
+        "rows": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "not_found": [],
+        "skipped_values": [],
+        "contacts_created": 0,  # завжди 0: нові контакти не створюємо (§4.3)
+        "contacts_updated": 0,
+        "assignments_changed": 0,
+        "errors": [],
+        "by_field": {},
+        "dry_run": dry_run,
+    }
+
+    sheet = _get_client().open_by_key(sheet_id)
+    clients = _read_sheet(sheet, BRAIN_CLIENTS_SHEET, CLIENT_COLUMNS)
+    contacts = _read_sheet(sheet, BRAIN_CONTACTS_SHEET, CONTACT_COLUMNS)
+    report["rows"] = len(clients) + len(contacts)
+
+    # Перевірка цілісності листа: дублікати ID і контакти без клієнта — зупинка (§4.1).
+    client_ids = [c["name"].strip() for c in clients]
+    contact_ids = [c["contact"].strip() for c in contacts]
+    dup_clients = len(client_ids) - len(set(client_ids))
+    dup_contacts = len(contact_ids) - len(set(contact_ids))
+    known_ids = set(client_ids)
+    missing_owner = [c["contact"] for c in contacts if c["customer"].strip() not in known_ids]
+    if dup_clients or dup_contacts or missing_owner:
+        report["stop"] = "Дублікати ID або контакти без клієнта. Виправте лист і запустіть знову."
+        report["duplicate_ids"] = dup_clients + dup_contacts
+        report["contacts_without_client"] = missing_owner[:50]
+        return report
+
+    if limit or offset:
+        start = int(offset or 0)
+        end = start + int(limit) if limit else None
+        clients = clients[start:end]
+        keep = {c["name"].strip() for c in clients}
+        contacts = [c for c in contacts if c["customer"].strip() in keep]
+
+    known_managers = _known_managers()
+    by_customer = {}
+    for c in contacts:
+        by_customer.setdefault(c["customer"].strip(), []).append(c)
+
+    updated_ids = []
+    for i, c in enumerate(clients, 1):
+        cid = c["name"].strip()
+        if not frappe.db.exists("Customer", cid):
+            report["not_found"].append(cid)  # §4.3: не створюємо
+            continue
+        try:
+            changed = _update_customer(cid, c, known_managers, report)
+        except Exception as e:
+            report["errors"].append({"customer": cid, "error": str(e)[:300]})
+            continue
+        if changed:
+            report["updated"] += 1
+            updated_ids.append(cid)
+        else:
+            report["unchanged"] += 1
+        if i % COMMIT_EVERY == 0 and not dry_run:
+            frappe.db.commit()
+
+    for i, c in enumerate(contacts, 1):
+        contact_id = c["contact"].strip()
+        if not frappe.db.exists("Contact", contact_id):
+            # §4.3: контакт, якого немає в ERP, не створюємо — лише фіксуємо у звіті.
+            report["skipped_values"].append({"contact": contact_id, "reason": "немає в ERP"})
+            continue
+        try:
+            if _update_contact(contact_id, c, report):
+                report["contacts_updated"] += 1
+        except Exception as e:
+            report["errors"].append({"contact": contact_id, "error": str(e)[:300]})
+        if i % COMMIT_EVERY == 0 and not dry_run:
+            frappe.db.commit()
+
+    if not dry_run:
+        frappe.db.commit()
+        # Мітка «Синхронізовано з ERP» — тільки для реально оновлених клієнтів (§4.3).
+        report["synced_in_sheet"] = _mark_synced(sheet, updated_ids)
+
+    report["error_count"] = len(report["errors"])
+    report["errors"] = report["errors"][:50]
+    if report_path:
+        import json
+
+        with open(report_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+    print({k: v for k, v in report.items() if k not in ("errors", "not_found")})
+    return report
+
+
+def _bump(report, field):
+    report["by_field"][field] = report["by_field"].get(field, 0) + 1
+
+
+def _update_customer(cid, row, known_managers, report):
+    """Оновлює клієнта лише відмінними значеннями. Повертає True, якщо щось змінено."""
+    doc = frappe.get_doc("Customer", cid)
+    changed = False
+
+    for field, getter in CLIENT_UPDATE_FIELDS:
+        new = getter(row)
+        if not new:  # порожня комірка не очищає (§4.3)
+            continue
+        cur = doc.get(field)
+        cur = cur.isoformat() if hasattr(cur, "isoformat") else (cur or "")
+        if cur != new:
+            doc.set(field, new)
+            changed = True
+            _bump(report, field)
+
+    # Сфера діяльності: Table MultiSelect; порожня комірка не очищає, невідома — skipped.
+    spheres, missing = _sphere_values(row.get("sphere"))
+    for value in missing:
+        report["skipped_values"].append({"customer": cid, "field": "sphere", "value": value})
+    if spheres:
+        current = sorted(r.sphere for r in doc.get("sphere") or [])
+        if sorted(spheres) != current:
+            doc.set("sphere", [{"sphere": v} for v in spheres])
+            changed = True
+            _bump(report, "sphere")
+
+    # Призначення менеджерів (§4.5): порожня комірка не знімає призначення;
+    # невідомий email — skipped, решту оновлюємо.
+    cell = (row.get("managers") or "").strip()
+    if cell:
+        wanted = _filter_managers(cell, known_managers, report["skipped_values"])
+        current = [r.user for r in doc.get("managers") or []]
+        if wanted and sorted(wanted) != sorted(current):
+            result = set_managers(doc, wanted)
+            if result:
+                changed = True
+                report["assignments_changed"] += 1
+                _bump(report, "managers")
+
+    if changed and not report["dry_run"]:
+        doc.save(ignore_permissions=True)
+    return changed
+
+
+def _update_contact(contact_id, row, report):
+    """Оновлює існуючий контакт лише відмінними значеннями. Повертає True, якщо змінено."""
+    current = _contact_current(contact_id)
+    new = _contact_fields(row)
+    changed = False
+    doc = frappe.get_doc("Contact", contact_id)
+
+    for field in ("first_name", "last_name", "middle_name", "note"):
+        if new[field] and new[field] != current[field]:
+            doc.set(field, new[field])
+            changed = True
+            _bump(report, f"contact.{field}")
+    if new["birthday"] and new["birthday"] != current["birthday"]:
+        doc.set("birthday", new["birthday"])
+        changed = True
+        _bump(report, "contact.birthday")
+
+    # Телефон: порожня комірка не очищає; новий номер замінює перший (рядок = один номер).
+    if new["phone"] and new["phone"] != current["phone"]:
+        doc.set("phone_nos", [{"phone": new["phone"], "is_primary_phone": 1, "is_primary_mobile_no": 1}])
+        changed = True
+        _bump(report, "contact.phone")
+
+    # Email: порожня комірка не очищає; перший email — основний.
+    if new["emails"] and new["emails"] != current["emails"]:
+        doc.set(
+            "email_ids",
+            [{"email_id": e, "is_primary": 1 if i == 0 else 0} for i, e in enumerate(new["emails"])],
+        )
+        changed = True
+        _bump(report, "contact.email")
+
+    if new["is_primary"] != current["is_primary"]:
+        doc.set("is_primary_contact", 1 if new["is_primary"] else 0)
+        changed = True
+        _bump(report, "contact.is_primary")
+
+    if changed and not report["dry_run"]:
+        doc.save(ignore_permissions=True)
+    return changed
 
 
 CHUNK = 2000
