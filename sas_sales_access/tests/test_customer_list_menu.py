@@ -48,7 +48,12 @@ class TestCustomerListMenu(IntegrationTestCase):
         self.assertIn("start_job(d, mode, sheet_id, true)", js)
         # «Записати» активується тільки в callback успішного dry-run.
         self.assertIn("dry_run_done = true", js)
-        self.assertIn("dialog.enable_secondary_action()", js)
+        # Увага: frappe v16 Dialog НЕ має set_html/disable_secondary_action —
+        # стан вторинної кнопки через DOM (регресія 2026-12-11).
+        self.assertIn("set_secondary_enabled(dialog, true)", js)
+        self.assertNotIn("dialog.set_html(", js)
+        self.assertNotIn(".disable_secondary_action()", js)
+        self.assertNotIn(".enable_secondary_action()", js)
         # Захист: confirm_write не пропускає без dry-run.
         self.assertIn("if (!dry_run_done) return", js)
         # Запис — той самий метод з dry_run: false.
