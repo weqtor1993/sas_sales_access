@@ -1,16 +1,16 @@
-// TZ-02 §2 (T08) + §4.2 (T09): пункт «Імпорт» у меню «Додати клієнта» списку
-// Клієнти з двома підпунктами: «Імпорт з Google-таблиць в ERP» і
-// «Експорт з ERP в Google-таблиці».
+// TZ-05 §3.4: фонова синхронізація Google-таблиць (варіант Б TZ-02).
 //
-// Видимість — тільки роль System Manager (клієнтська перевірка; серверна
-// перевірка ролі вже є в api.py, T07). Менеджер (SAS Sales Manager,
-// Sales User) пунктів не бачить.
+// Пункт «Імпорт» у меню «Додати клієнта» списку Клієнти: «Імпорт з Google-таблиць
+// в ERP» і «Експорт з ERP в Google-таблиці». Видимість — тільки System Manager
+// (клієнтська перевірка; серверна — api.py, T07). Менеджер пунктів не бачить.
 //
-// Діалог «dry-run → звіт → Записати» (§4.2, T09):
-// - перший запуск завжди dry-run;
-// - кнопка «Записати» з'являється ТІЛЬКИ після успішного dry-run;
-// - перед записом — друге підтвердження (обов'язкове);
-// - запис викликає той самий метод api.py з dry_run: false;
+// Механізм (TZ-05):
+// - dry-run і запис виконуються на сервері у фоновій черзі (start_sheets_job);
+//   HTTP-запити миттєві, діалог опитує get_sheets_job_status кожні 3 с;
+// - результат (звіт) або помилка ЗАВЖДИ показуються в діалозі;
+// - ID/URL таблиці можна запам'ятати (галочка, localStorage sas_sheets_last_url);
+// - потік «dry-run → звіт → Записати» зберігається (рішення власника 2026-12-11):
+//   кнопка «Записати» неактивна, доки dry-run цього відкриття не завершився успішно;
 // - режим повного видалення (§4.3) з кнопки недоступний ніколи.
 
 frappe.listview_settings["Customer"] = {
@@ -45,14 +45,19 @@ frappe.listview_settings["Customer"] = {
 	},
 };
 
+const LAST_URL_KEY = "sas_sheets_last_url";
+const POLL_INTERVAL_MS = 3000;
+
 function open_sheets_dialog(listview, mode) {
 	const is_import = mode === "import";
-	const method = is_import
-		? "sas_sales_access.api.import_sheets"
-		: "sas_sales_access.api.export_sheets";
 
-	// Кнопка «Записати» доступна лише після dry-run (§4.2).
+	// Кнопка «Записати» доступна лише після успішного dry-run цього відкриття (§3.4).
 	let dry_run_done = false;
+	// Опитування статусу: один активний таймер, захист від накопичення.
+	let poll_timer = null;
+	let polling = false;
+
+	const saved_url = localStorage.getItem(LAST_URL_KEY) || "";
 
 	const d = new frappe.ui.Dialog({
 		title: is_import
@@ -64,7 +69,14 @@ function open_sheets_dialog(listview, mode) {
 				fieldtype: "Data",
 				label: __("ID або URL Google-таблиці"),
 				reqd: 1,
+				default: saved_url,
 				description: __("Можна вставити повне посилання на таблицю"),
+			},
+			{
+				fieldname: "remember_url",
+				fieldtype: "Check",
+				label: __("Запам'ятати URL таблиці"),
+				default: saved_url ? 1 : 0,
 			},
 			{
 				fieldname: "report",
@@ -78,31 +90,101 @@ function open_sheets_dialog(listview, mode) {
 				frappe.msgprint(__("Не вдалося визначити ID таблиці. Вставте ID або URL."));
 				return;
 			}
-			run_dry_run(d, method, sheet_id, is_import);
+			start_job(d, mode, sheet_id, true);
+		},
+		secondary_action_label: __("Записати (після dry-run)"),
+		secondary_action() {
+			confirm_write();
 		},
 	});
 
-	function run_dry_run(dialog, api_method, sheet_id, import_mode) {
+	// Кнопка запису неактивна до завершення dry-run (§3.4, §4.2 TZ-02).
+	d.$wrapper.on("show.bs.modal", () => {
+		d.disable_secondary_action();
+	});
+
+	function start_job(dialog, job_mode, sheet_id, dry_run) {
+		stop_polling();
+		dry_run_done = false;
+		dialog.set_html("report", "");
 		dialog.disable_primary_action();
+		dialog.disable_secondary_action();
+		dialog.set_html(
+			"report",
+			`<p class="text-muted" style="margin-top:8px">${__(
+				"Виконується… (це може тривати кілька хвилин)"
+			)}</p>`
+		);
+
 		frappe.call({
-			method: api_method,
-			args: { sheet_id, dry_run: true },
-			freeze: true,
-			freeze_message: __("Читання Google-таблиці…"),
+			method: "sas_sales_access.api.start_sheets_job",
+			args: { mode: job_mode, sheet_id, dry_run },
 			callback(r) {
-				dry_run_done = true;
-				render_report(dialog, r.message, import_mode);
-				// «Записати» з'являється тільки після dry-run (§4.2).
-				dialog.set_primary_action(__("Записати"), () => confirm_write());
-				dialog.enable_primary_action();
+				poll_job(dialog, job_mode, sheet_id, dry_run, r.message.job);
 			},
-			error() {
+			error(r) {
+				// Помилка запуску (роль, конкурентна задача) — показуємо в діалозі (§3.4).
 				dialog.enable_primary_action();
+				dialog.enable_secondary_action();
+				show_error(
+					dialog,
+					(r && r.message && r.message.message) || __("Помилка запуску задачі.")
+				);
 			},
 		});
 	}
 
-	// Запис: друге підтвердження обов'язкове (§4.2), той самий метод з dry_run: false.
+	function poll_job(dialog, job_mode, sheet_id, dry_run, job) {
+		polling = true;
+		const tick = () => {
+			frappe.call({
+				method: "sas_sales_access.api.get_sheets_job_status",
+				args: { job },
+				callback(r) {
+					const status = r.message.status;
+					if (status === "Done") {
+						stop_polling();
+						on_done(dialog, job_mode, sheet_id, dry_run, r.message.report);
+					} else if (status === "Error") {
+						stop_polling();
+						dialog.enable_primary_action();
+						if (dry_run) dialog.enable_secondary_action();
+						show_error(dialog, r.message.error_message);
+					} else if (polling) {
+						poll_timer = setTimeout(tick, POLL_INTERVAL_MS);
+					}
+				},
+				error() {
+					// Тимчасова помилка опитування — продовжуємо спробувати.
+					if (polling) poll_timer = setTimeout(tick, POLL_INTERVAL_MS);
+				},
+			});
+		};
+		tick();
+	}
+
+	function stop_polling() {
+		polling = false;
+		if (poll_timer) {
+			clearTimeout(poll_timer);
+			poll_timer = null;
+		}
+	}
+
+	function on_done(dialog, job_mode, sheet_id, dry_run, report) {
+		if (dry_run) {
+			dry_run_done = true;
+			render_report(dialog, report, job_mode === "import", false);
+			// «Записати» з'являється тільки після dry-run (§4.2 TZ-02).
+			dialog.enable_secondary_action();
+		} else {
+			dry_run_done = false; // після запису новий dry-run обов'язковий
+			render_report(dialog, report, job_mode === "import", true);
+		}
+		dialog.enable_primary_action();
+	}
+
+	// Запис: друге підтвердження обов'язкове (§4.2 TZ-02), той самий механізм з dry_run: false.
 	function confirm_write() {
 		if (!dry_run_done) return; // «Записати» без dry-run неможлива (§4.2)
 		const sheet_id = extract_sheet_id(d.get_values().sheet_id);
@@ -115,31 +197,26 @@ function open_sheets_dialog(listview, mode) {
 				"Записати зміни {0}? Це оновить {1}. Dry-run уже виконано.",
 				[is_import ? "дані в ERP" : "дані в Google-таблиці", is_import ? "ERP" : "лист"]
 			),
-			() => write(d, method, sheet_id, is_import)
+			() => {
+				// Успішний запуск — зберігаємо/очищаємо URL згідно з галочкою (§3.4).
+				const values = d.get_values();
+				if (values.remember_url) {
+					localStorage.setItem(LAST_URL_KEY, extract_sheet_id(values.sheet_id) || values.sheet_id);
+				} else {
+					localStorage.removeItem(LAST_URL_KEY);
+				}
+				start_job(d, mode, sheet_id, false);
+			}
 		);
 	}
 
-	function write(dialog, api_method, sheet_id, import_mode) {
-		dialog.disable_primary_action();
-		frappe.call({
-			method: api_method,
-			args: { sheet_id, dry_run: false },
-			freeze: true,
-			freeze_message: __("Запис…"),
-			callback(r) {
-				dry_run_done = false; // після запису новий dry-run обов'язковий
-				render_report(dialog, r.message, import_mode, true);
-				dialog.set_primary_action(__("Dry-run (без запису)"), () =>
-					run_dry_run(dialog, api_method, sheet_id, import_mode)
-				);
-				dialog.enable_primary_action();
-			},
-			error() {
-				dialog.enable_primary_action();
-			},
-		});
-	}
-
+	// Діалог закрито під час виконання — зупиняємо опитування; фонова задача
+	// на сервері не переривається (§3.4).
+	const original_onhide = d.onhide;
+	d.onhide = () => {
+		stop_polling();
+		if (typeof original_onhide === "function") original_onhide();
+	};
 	d.show();
 }
 
@@ -155,6 +232,16 @@ function format_value(value) {
 	if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
 	if (value && typeof value === "object") return JSON.stringify(value);
 	return String(value);
+}
+
+// Помилка фонової задачі — текстом у діалозі (§3.4), не msgprint.
+function show_error(dialog, message) {
+	dialog.set_html(
+		"report",
+		`<div class="text-danger" style="margin-top:12px;white-space:pre-wrap">${frappe.utils.escape_html(
+			message || __("Помилка виконання задачі.")
+		)}</div>`
+	);
 }
 
 // Звіт §4.2 (імпорт) / §5.2 (експорт) — показуємо в діалозі під полем ID.

@@ -33,8 +33,9 @@ class TestCustomerListMenu(IntegrationTestCase):
         self.assertIn("Експорт з ERP в Google-таблиці", js)
         self.assertIn('frappe.user.has_role("System Manager")', js)
         # Методи, які викликає меню, — ті самі, що перевіряють роль на сервері.
-        self.assertIn("sas_sales_access.api.import_sheets", js)
-        self.assertIn("sas_sales_access.api.export_sheets", js)
+        # TZ-05: UI викликає фонові методи (старт задачі + опитування статусу).
+        self.assertIn("sas_sales_access.api.start_sheets_job", js)
+        self.assertIn("sas_sales_access.api.get_sheets_job_status", js)
 
     def test_write_button_only_after_dry_run(self):
         # T09 (§4.2): кнопка «Записати» недоступна без dry-run.
@@ -44,18 +45,36 @@ class TestCustomerListMenu(IntegrationTestCase):
         with open(path, encoding="utf-8") as f:
             js = f.read()
         # Перший запуск — завжди dry-run.
-        self.assertIn("dry_run: true", js)
-        # «Записати» встановлюється тільки в callback успішного dry-run.
+        self.assertIn("start_job(d, mode, sheet_id, true)", js)
+        # «Записати» активується тільки в callback успішного dry-run.
         self.assertIn("dry_run_done = true", js)
-        self.assertIn('dialog.set_primary_action(__("Записати")', js)
+        self.assertIn("dialog.enable_secondary_action()", js)
         # Захист: confirm_write не пропускає без dry-run.
         self.assertIn("if (!dry_run_done) return", js)
         # Запис — той самий метод з dry_run: false.
-        self.assertIn("dry_run: false", js)
+        self.assertIn("start_job(d, mode, sheet_id, false)", js)
         # Друге підтвердження обов'язкове (§4.2).
         self.assertIn("frappe.confirm(", js)
         # wipe з кнопки недоступний (§4.3).
         self.assertNotIn("wipe", js)
+
+    def test_url_remember_and_polling(self):
+        # TZ-05 §3.4: галочка «Запам'ятати URL» + localStorage, опитування статусу.
+        path = os.path.join(
+            os.path.dirname(hooks.__file__), "public", "js", "customer_list.js"
+        )
+        with open(path, encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("sas_sheets_last_url", js)
+        self.assertIn("localStorage.setItem", js)
+        self.assertIn("localStorage.removeItem", js)
+        self.assertIn("Запам'ятати URL таблиці", js)
+        # Опитування статусу через setTimeout (не setInterval), крок 3 с.
+        self.assertIn("setTimeout(tick", js)
+        self.assertNotIn("setInterval", js)
+        self.assertIn("POLL_INTERVAL_MS = 3000", js)
+        # Помилки показуються в діалозі, не msgprint.
+        self.assertIn("show_error(dialog", js)
 
     def test_meta_contains_list_js(self):
         # Файл реально підхоплюється в метадані Customer (__list_js).

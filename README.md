@@ -96,6 +96,7 @@ bench --site frontend run-tests --app sas_sales_access
 - `tests/test_customer_assignment.py` — призначення менеджерів і видимість клієнта.
 - `tests/test_call_workflow.py` — дзвінок, зняття, УВ, валідація рядка, кластер, черга, видимість історії, звіти.
 - `tests/test_contact_birthday.py` — день народження на контакті.
+- `tests/test_sheets_job.py` — фонова синхронізація Google-таблиць (TZ-05): старт задачі, конкурентність, статуси, помилки.
 
 ## Карта файлів
 
@@ -109,8 +110,9 @@ bench --site frontend run-tests --app sas_sales_access
 | `customer_assignment.py` | Призначення менеджерів, фільтр списку і доступ до картки |
 | `call_workflow.py` | Воркфлов обдзвону, кластер, черга, права на історію, довідники для форм |
 | `brain_sheets_import.py`, `sheets_export.py`, `name_parser.py` | Обмін з Google-таблицями BRAIN (див. TZ-02) |
+| `api.py` | Whitelisted-методи: синхронні `import_sheets`/`export_sheets` (CLI/тести) і фонові `start_sheets_job`/`get_sheets_job_status`/`run_sheets_job` (TZ-05, черга `long`) |
 | `patches.txt`, `patches/v0_1/` | Одноразові міграції даних |
-| `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry`, `SAS Column Settings` + `SAS Column Setting` |
+| `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry`, `SAS Column Settings` + `SAS Column Setting`, `SAS Sheets Sync Job` (стан фонової задачі імпорту/експорту, TZ-05) |
 | `sas_sales_access/report/` | Звіти «Продзвін» і «УВ-черга» |
 | `public/js/customer.js` | Кнопки обдзвону в картці клієнта |
 | `deploy/apps.json.example` | Приклад списку застосунків для збірки |
