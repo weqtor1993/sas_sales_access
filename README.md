@@ -33,7 +33,7 @@
 
 1. Внести зміни в `sas_sales_access`, закомітити, запушити в `master`.
 2. Перезібрати образ (див. «Збірка образу» нижче).
-3. Змінити `image:` у `pwd.yml` на новий тег (зараз `sas-erp:0.1.1`) і виконати `up -d`.
+3. Змінити `image:` у `pwd.yml` на новий тег (зараз `sas-erp:0.1.13`) і виконати `up -d`.
 4. Виконати `bench --site frontend migrate` (запускає `after_migrate` і patches).
 5. Перевірити тестами: `bench --site frontend run-tests --app sas_sales_access`.
 
@@ -50,8 +50,14 @@
 
 ```powershell
 cd "D:\Розробка SAS\crm\frappe_docker"
-docker build --no-cache --build-arg=FRAPPE_PATH=https://github.com/frappe/frappe --build-arg=FRAPPE_BRANCH=version-16 --secret=id=apps_json,src="D:\Розробка SAS\crm\build\apps.json" --tag=sas-erp:0.1.0 --file=images/custom/Containerfile .
+# Рекомендується: CACHE_BUST інвалідує лише шар встановлення застосунків (~4–5 хв)
+docker build --build-arg CACHE_BUST=$(Get-Date -UFormat %s) --build-arg=FRAPPE_PATH=https://github.com/frappe/frappe --build-arg=FRAPPE_BRANCH=version-16 --secret=id=apps_json,src="D:\Розробка SAS\crm\build\apps.json" --tag=sas-erp:0.1.13 --file=images/custom/Containerfile .
 ```
+
+**Важливо:** не використовуйте `--no-cache-filter=builder` — він перевиконує `bench init`,
+але не інвалідує `COPY --from=builder` у етапі `backend`: образ виходив зі старим кодом застосунків
+(перевірено 2026-12-11). Повний `--no-cache` теж працює, але займає значно більше часу.
+Після збірки завжди перевіряйте: `docker run --rm --entrypoint bash sas-erp:<tag> -c "md5sum /home/frappe/frappe-bench/apps/sas_sales_access/sas_sales_access/api.py"` і порівнюйте з `git hash-object`/md5 локального файлу.
 
 Збірка займає ~3–4 хвилини з кешем, більше без нього. Потрібна пам'ять: у `%USERPROFILE%\.wslconfig`
 задано `memory=12GB`, `processors=8` (без цього збірка падала з `EOF`).
