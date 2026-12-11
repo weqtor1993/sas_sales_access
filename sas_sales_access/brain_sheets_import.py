@@ -127,7 +127,8 @@ def _create_customer(c):
     group = (c.get("customer_group") or "").strip() or customer_group_for(customer_name)
     if group not in CUSTOMER_GROUPS:
         raise frappe.ValidationError(f"Невідома група «{group}» для клієнта {name}")
-    managers = _managers(c.get("account_manager"))
+    # Колонка «Менеджер» листа — email менеджерів; пишемо в таблицю Customer.managers (рішення 2026-12-10).
+    managers = _managers(c.get("managers"))
     doc = frappe.get_doc(
         {
             "doctype": "Customer",
@@ -140,7 +141,7 @@ def _create_customer(c):
             "sphere": [{"sphere": v} for v in _lines(c.get("sphere"))],
         }
     )
-    # Менеджери клієнта (таблиця managers) і account_manager (перший) — до insert, щоб одна транзакція.
+    # Менеджери клієнта (таблиця managers; account_manager ставиться першим для сумісності) — до insert.
     set_managers(doc, managers)
     doc.insert(ignore_permissions=True, set_name=name)
     if full_name != customer_name:
@@ -177,6 +178,8 @@ def _create_contact(c, customer_name):
             "last_name": (c.get("last_name") or "").strip() or None,
             "middle_name": (c.get("middle_name") or "").strip() or None,
             "is_primary_contact": 1 if primary else 0,
+            # День народження контакту з листа (дд.мм.рррр -> ISO); порожнє — None.
+            "birthday": _to_iso(c.get("birthday")),
             "links": [{"link_doctype": "Customer", "link_name": customer_name}],
             "phone_nos": [{"phone": phone, "is_primary_phone": 1, "is_primary_mobile_no": 1}] if phone else [],
             "email_ids": [{"email_id": e, "is_primary": 1 if i == 0 else 0} for i, e in enumerate(emails)],
@@ -301,7 +304,7 @@ def run(sheet_id, dry_run=True, wipe=False, wipe_only=False, report_path=None, l
     # Дата синхронізації в листі — тільки для клієнтів, які реально записані в ERP.
     report["synced_in_sheet"] = _mark_synced(sheet, created_ids)
     # Менеджери клієнта записуються разом з карткою (_create_customer), окремого кроку немає.
-    report["assigned_customers"] = sum(1 for c in clients if _managers(c.get("account_manager")))
+    report["assigned_customers"] = sum(1 for c in clients if _managers(c.get("managers")))
     report["created_customers"] = created_c
     report["created_contacts"] = created_k
     report["error_count"] = len(report["errors"])

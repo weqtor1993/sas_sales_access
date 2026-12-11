@@ -304,6 +304,14 @@ CONTACT_CUSTOM_FIELDS = [
         "fieldtype": "Date",
         "insert_after": "last_name",
     },
+    {
+        # Колонка «Примітка» листа BRAIN-контакти (TZ-02 T02). У Contact немає колонки note —
+        # створюємо custom-поле, інакше імпорт контактів падає на записі.
+        "fieldname": "note",
+        "label": "Примітка",
+        "fieldtype": "Small Text",
+        "insert_after": "birthday",
+    },
 ]
 
 # ERPNext ховає mobile_no/email_id і секцію «Primary Address and Contact».

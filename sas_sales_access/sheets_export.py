@@ -32,8 +32,9 @@ CLIENT_COLUMNS = [
     ("tax_id", "ЄДРПОУ / ІПН"),
     ("customer_group", "Група"),
     ("territory", "Територія"),
-    ("account_manager", "Менеджер"),
-    ("birthday", "День народження"),
+    # Призначення менеджерів: таблиця Customer.managers (рядки Customer Manager), не account_manager.
+    ("managers", "Менеджер"),
+    # День народження — на рівні контакту (CONTACT_COLUMNS), тут його немає (рішення 2026-12-10).
     ("acquired_date", "Дата знайомства"),
     ("sphere", "Сфера діяльності"),
     # Дата останньої синхронізації картки з ERP: пишеться і при експорті в лист, і при імпорті в ERP.
@@ -53,6 +54,8 @@ CONTACT_COLUMNS = [
     ("phone", "Телефон"),
     ("email_id", "Email"),
     ("is_primary", "Основний номер"),
+    # День народження контакту (Contact.birthday), формат дд.мм.рррр.
+    ("birthday", "День народження"),
 ]
 
 BRAIN_CLIENTS_SHEET = "BRAIN-клієнти"
