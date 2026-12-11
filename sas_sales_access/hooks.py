@@ -18,6 +18,11 @@ after_migrate = ["sas_sales_access.install.after_migrate"]
 # Кнопки обдзвону в картці клієнта (TZ-01 §6.4): див. public/js/customer.js.
 doctype_js = {"Customer": "public/js/customer.js"}
 
+# Пункти «Імпорт» у меню «Додати клієнта» списку Клієнти (TZ-02 §2, T08):
+# public/js/customer_list.js. Файл підключається через doctype_list_js,
+# тобто лише на списку Customer.
+doctype_list_js = {"Customer": "public/js/customer_list.js"}
+
 # Фільтр списку клієнтів: менеджер бачить лише тих, кому призначений (customer_assignment.py).
 # Історія дзвінків: менеджер бачить тільки свої записи, адмін — усі (call_workflow.py, TZ-01 T07).
 permission_query_conditions = {
