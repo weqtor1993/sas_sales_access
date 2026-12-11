@@ -99,17 +99,25 @@ function open_sheets_dialog(listview, mode) {
 	});
 
 	// Кнопка запису неактивна до завершення dry-run (§3.4, §4.2 TZ-02).
+	// Увага: у frappe v16 Dialog НЕ має set_html / disable_secondary_action —
+	// HTML-поле оновлюється через set_value, а стан вторинної кнопки —
+	// через DOM (.btn-modal-secondary). Виклики неіснуючих методів кидали
+	// TypeError при показі діалогу (регресія 2026-12-11).
 	d.$wrapper.on("show.bs.modal", () => {
-		d.disable_secondary_action();
+		set_secondary_enabled(d, false);
 	});
+
+	function set_secondary_enabled(dialog, enabled) {
+		dialog.get_secondary_btn().prop("disabled", !enabled).toggleClass("disabled", !enabled);
+	}
 
 	function start_job(dialog, job_mode, sheet_id, dry_run) {
 		stop_polling();
 		dry_run_done = false;
-		dialog.set_html("report", "");
+		dialog.set_value("report", "");
 		dialog.disable_primary_action();
-		dialog.disable_secondary_action();
-		dialog.set_html(
+		set_secondary_enabled(dialog, false);
+		dialog.set_value(
 			"report",
 			`<p class="text-muted" style="margin-top:8px">${__(
 				"Виконується… (це може тривати кілька хвилин)"
@@ -125,7 +133,7 @@ function open_sheets_dialog(listview, mode) {
 			error(r) {
 				// Помилка запуску (роль, конкурентна задача) — показуємо в діалозі (§3.4).
 				dialog.enable_primary_action();
-				dialog.enable_secondary_action();
+				set_secondary_enabled(dialog, true);
 				show_error(
 					dialog,
 					(r && r.message && r.message.message) || __("Помилка запуску задачі.")
@@ -148,7 +156,7 @@ function open_sheets_dialog(listview, mode) {
 					} else if (status === "Error") {
 						stop_polling();
 						dialog.enable_primary_action();
-						if (dry_run) dialog.enable_secondary_action();
+						if (dry_run) set_secondary_enabled(dialog, true);
 						show_error(dialog, r.message.error_message);
 					} else if (polling) {
 						poll_timer = setTimeout(tick, POLL_INTERVAL_MS);
@@ -176,7 +184,7 @@ function open_sheets_dialog(listview, mode) {
 			dry_run_done = true;
 			render_report(dialog, report, job_mode === "import", false);
 			// «Записати» з'являється тільки після dry-run (§4.2 TZ-02).
-			dialog.enable_secondary_action();
+			set_secondary_enabled(dialog, true);
 		} else {
 			dry_run_done = false; // після запису новий dry-run обов'язковий
 			render_report(dialog, report, job_mode === "import", true);
@@ -236,7 +244,7 @@ function format_value(value) {
 
 // Помилка фонової задачі — текстом у діалозі (§3.4), не msgprint.
 function show_error(dialog, message) {
-	dialog.set_html(
+	dialog.set_value(
 		"report",
 		`<div class="text-danger" style="margin-top:12px;white-space:pre-wrap">${frappe.utils.escape_html(
 			message || __("Помилка виконання задачі.")
@@ -247,7 +255,7 @@ function show_error(dialog, message) {
 // Звіт §4.2 (імпорт) / §5.2 (експорт) — показуємо в діалозі під полем ID.
 function render_report(dialog, report, is_import, after_write) {
 	if (!report) {
-		dialog.set_html("report", `<p class="text-muted">${__("Порожній звіт.")}</p>`);
+		dialog.set_value("report", `<p class="text-muted">${__("Порожній звіт.")}</p>`);
 		return;
 	}
 	const title = after_write
@@ -267,7 +275,7 @@ function render_report(dialog, report, is_import, after_write) {
 		: `<p class="text-muted" style="margin-top:8px">${__(
 				"Нічого не записано. Натисніть «Записати» для застосування змін."
 			)}</p>`;
-	dialog.set_html(
+	dialog.set_value(
 		"report",
 		`<h6 style="margin:12px 0 8px">${frappe.utils.escape_html(title)}</h6>` +
 			`<table>${lines.join("")}</table>${note}`
