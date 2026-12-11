@@ -36,6 +36,27 @@ class TestCustomerListMenu(IntegrationTestCase):
         self.assertIn("sas_sales_access.api.import_sheets", js)
         self.assertIn("sas_sales_access.api.export_sheets", js)
 
+    def test_write_button_only_after_dry_run(self):
+        # T09 (§4.2): кнопка «Записати» недоступна без dry-run.
+        path = os.path.join(
+            os.path.dirname(hooks.__file__), "public", "js", "customer_list.js"
+        )
+        with open(path, encoding="utf-8") as f:
+            js = f.read()
+        # Перший запуск — завжди dry-run.
+        self.assertIn("dry_run: true", js)
+        # «Записати» встановлюється тільки в callback успішного dry-run.
+        self.assertIn("dry_run_done = true", js)
+        self.assertIn('dialog.set_primary_action(__("Записати")', js)
+        # Захист: confirm_write не пропускає без dry-run.
+        self.assertIn("if (!dry_run_done) return", js)
+        # Запис — той самий метод з dry_run: false.
+        self.assertIn("dry_run: false", js)
+        # Друге підтвердження обов'язкове (§4.2).
+        self.assertIn("frappe.confirm(", js)
+        # wipe з кнопки недоступний (§4.3).
+        self.assertNotIn("wipe", js)
+
     def test_meta_contains_list_js(self):
         # Файл реально підхоплюється в метадані Customer (__list_js).
         from frappe.desk.form.meta import get_meta
