@@ -139,16 +139,18 @@ def resume_text(customer, manager_email):
         "SAS Call Log Entry",
         filters={"customer": customer, "manager": manager_email.strip().lower()},
         fields=["entry_date", "created_at", "text"],
-        order_by="created_at desc",
+        # Найновіші зверху за датою розмови (entry_date); без дат — в кінці.
+        order_by="entry_date desc, created_at desc",
     )
     entries = [e for e in entries if (e.get("text") or "").strip()]
     lines = []
     total = len(entries)
     chars = 0
     for e in entries:
-        date = e.get("entry_date") or (e.get("created_at") or "")[:10]
+        # Дата береться ТІЛЬКИ з entry_date: created_at імпортованого запису — це час
+        # імпорту, а не розмови (рішення власника 2026-12-17).
         try:
-            stamp = _to_sheet_date(date)
+            stamp = _to_sheet_date(e.get("entry_date")) if e.get("entry_date") else ""
         except Exception:
             stamp = ""
         text = " ".join((e.get("text") or "").split())

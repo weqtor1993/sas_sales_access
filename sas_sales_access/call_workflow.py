@@ -447,7 +447,10 @@ def get_call_history(customer, start=0, page_length=HISTORY_PAGE_SIZE, manager=N
         LOG_DOCTYPE,
         filters=filters,
         fields=["name", "entry_date", "creation", "author", "manager", "result", "text"],
-        order_by="creation desc, name desc",
+        # Сортування за датою розмови (entry_date), а не за часом створення запису:
+        # імпортовані записи з історії Google-таблиці мають стояти в порядку розмов
+        # (рішення власника 2026-12-17). Записи без дати — в кінці (NULL останній при DESC).
+        order_by="entry_date desc, creation desc, name desc",
         offset=start,
         limit=page_length + 1,
     )

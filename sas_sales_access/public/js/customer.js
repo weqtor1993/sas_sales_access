@@ -246,7 +246,11 @@ frappe.provide("sas.calls");
 	// ---- історія дзвінків (TZ-04 T02, T04, T07; v1.2 — першим блоком «Огляд» і колонками таблиці) ----
 
 	function history_item(row) {
-		const when = row.creation ? frappe.datetime.str_to_user(row.creation) : "";
+		// Показуємо дату розмови (entry_date), а не час створення запису (creation):
+		// інакше імпортовані записи показували б дату імпорту (рішення власника 2026-12-17).
+		const when = row.entry_date
+			? row.entry_date.split("-").reverse().join(".")
+			: __("без дати");
 		const text = row.text ? ` — ${esc(row.text)}` : "";
 		return `<div class="sas-history-item" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
 			`<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
