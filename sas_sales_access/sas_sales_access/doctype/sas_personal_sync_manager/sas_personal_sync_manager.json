@@ -1,0 +1,47 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "manager_email",
+  "spreadsheet_id",
+  "sheet_name"
+ ],
+ "fields": [
+  {
+   "fieldname": "manager_email",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Email менеджера",
+   "reqd": 1
+  },
+  {
+   "fieldname": "spreadsheet_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "ID таблиці (Spreadsheet ID)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sheet_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Назва листа",
+   "reqd": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-16 12:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Personal Sync Manager",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

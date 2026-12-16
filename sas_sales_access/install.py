@@ -19,11 +19,40 @@ from .dictionaries import (
 )
 
 
+# TZ-06 T01: параметри персональної синхронізації (менеджер → таблиця/лист).
+# Менеджер 2 (A-04) сюди не вносимо — підключення ініціює власник (T21).
+PERSONAL_SYNC_SEED = [
+    {
+        "manager_email": "okt1ua.manager@gmail.com",
+        "spreadsheet_id": "1UYw_lB0BLgiHMQJJ7CbfyPCwsTp9RoeP2OxfLGROXL4",
+        "sheet_name": "база_клієнтів_персонально",
+    },
+]
+
+
+def ensure_personal_sync_settings():
+    """Ідемпотентно додає відсутні рядки менеджерів у `SAS Personal Sync Settings`.
+
+    Існуючі рядки не чіпаємо (власник міг змінити ID таблиці/назву листа вручну).
+    """
+    settings = frappe.get_single("SAS Personal Sync Settings")
+    existing = {(row.manager_email or "").strip().lower() for row in settings.managers}
+    changed = False
+    for seed in PERSONAL_SYNC_SEED:
+        if seed["manager_email"] in existing:
+            continue
+        settings.append("managers", dict(seed))
+        changed = True
+    if changed:
+        settings.save(ignore_permissions=True)
+
+
 def after_install():
     ensure_roles()
     ensure_customer_base()
     ensure_contact_base()
     ensure_customer_manager_base()
+    ensure_personal_sync_settings()
 
 
 def after_migrate():
@@ -35,6 +64,7 @@ def after_migrate():
     ensure_spheres()
     ensure_customer_groups()
     ensure_selling_calls_menu()
+    ensure_personal_sync_settings()
 
 
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
