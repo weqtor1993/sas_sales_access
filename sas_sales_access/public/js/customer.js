@@ -273,33 +273,39 @@ frappe.provide("sas.calls");
 			`${actions}<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
 	}
 
-	// Редагування запису: дата розмови, результат і резюме (update_call_log_entry).
+	// Редагування запису: дата розмови і резюме (update_call_log_entry). Поле «результат» не чіпаємо —
+	// воно лишається як є (рішення власника 2026-12-18); у діалозі лише швидкі фрази для резюме.
 	function open_edit_entry_dialog(customer, row, refresh) {
-		load_dicts((d) => {
-			const dialog = new frappe.ui.Dialog({
-				title: __("Редагувати запис дзвінка"),
-				fields: [
-					{ fieldname: "entry_date", label: __("Дата розмови"), fieldtype: "Date" },
-					{ fieldname: "result", label: __("Результат"), fieldtype: "Select", options: d.results, reqd: 1 },
-					{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") },
-				],
-				primary_action_label: __("Зберегти"),
-				primary_action(values) {
-					frappe.call({
-						method: "sas_sales_access.call_workflow.update_call_log_entry",
-						args: { name: row.name, entry_date: values.entry_date || null, result: values.result, text: values.text || null },
-						freeze: true,
-						callback() {
-							dialog.hide();
-							refresh();
-							frappe.show_alert({ message: __("Запис оновлено"), indicator: "green" });
-						},
-					});
-				},
-			});
-			dialog.set_values({ entry_date: row.entry_date || null, result: row.result, text: row.text || null });
-			dialog.show();
+		const dialog = new frappe.ui.Dialog({
+			title: __("Редагувати запис дзвінка"),
+			fields: [
+				{ fieldname: "entry_date", label: __("Дата розмови"), fieldtype: "Date" },
+				{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text" },
+			],
+			primary_action_label: __("Зберегти"),
+			primary_action(values) {
+				frappe.call({
+					method: "sas_sales_access.call_workflow.update_call_log_entry",
+					args: { name: row.name, entry_date: values.entry_date || null, text: values.text || null },
+					freeze: true,
+					callback() {
+						dialog.hide();
+						refresh();
+						frappe.show_alert({ message: __("Запис оновлено"), indicator: "green" });
+					},
+				});
+			},
 		});
+		// Швидкі фрази (як у блоці «Резюме»): натискання вставляє текст у резюме.
+		const phrases = $(`<div class="form-group"><label>${esc(__("Швидкі фрази"))}</label></div>`);
+		resume_phrases().forEach((phrase) => {
+			$(`<button class="btn btn-default btn-xs mr-1 mb-1">${esc(phrase)}</button>`)
+				.appendTo(phrases)
+				.on("click", () => dialog.set_value("text", phrase));
+		});
+		dialog.body.append(phrases);
+		dialog.set_values({ entry_date: row.entry_date || null, text: row.text || null });
+		dialog.show();
 	}
 
 	// Видалення з підтвердженням; сервер архівує запис у SAS Call Log Archive (архів в UI не показується).
