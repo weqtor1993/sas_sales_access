@@ -263,10 +263,11 @@ frappe.provide("sas.calls");
 		const text = row.text ? ` — ${esc(row.text)}` : "";
 		let actions = "";
 		if (can_edit_entry(row)) {
+			// Менші кнопки; видалення — не насичене (light-danger, світло-червонувата рамка/текст).
 			actions =
 				`<span class="float-right">` +
-				`<button class="btn btn-default btn-xs mr-1 sas-hist-edit" title="${esc(__("Редагувати"))}">✎</button>` +
-				`<button class="btn btn-danger btn-xs sas-hist-del" title="${esc(__("Видалити"))}">🗑</button></span>`;
+				`<button class="btn btn-default sas-hist-btn sas-hist-edit" style="padding:0 5px;font-size:11px;line-height:1.2;" title="${esc(__("Редагувати"))}">✎</button> ` +
+				`<button class="btn btn-light-danger sas-hist-btn sas-hist-del" style="padding:0 5px;font-size:11px;line-height:1.2;" title="${esc(__("Видалити"))}">🗑</button></span>`;
 		}
 		return `<div class="sas-history-item" data-entry="${esc(row.name)}" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
 			`${actions}<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
@@ -364,7 +365,8 @@ frappe.provide("sas.calls");
 			const item = $(this).closest(".sas-history-item");
 			const name = item.attr("data-entry");
 			const row = sas_hist_rows[name];
-			if (!row) return;
+			// Рядок і клієнт беремо з кешу, заповненого при завантаженні списку.
+			if (!row || !row.customer) return;
 			// Перемалювати саме той список, у якому жив запис: блок «Огляд» (без фільтра по менеджеру)
 			// або колонку менеджера у вкладці «По менеджерах».
 			const box = item.closest(".sas-history");
@@ -374,8 +376,8 @@ frappe.provide("sas.calls");
 				? { manager: cell.attr("data-user"), compact: true }
 				: { compact: false };
 			const refresh = () => render_history(container, row.customer, opts);
-			if ($(this).hasClass("sas-hist-edit")) open_edit_entry_dialog(customer, row, refresh);
-			else delete_entry_with_confirm(customer, row, refresh);
+			if ($(this).hasClass("sas-hist-edit")) open_edit_entry_dialog(row.customer, row, refresh);
+			else delete_entry_with_confirm(row.customer, row, refresh);
 		});
 
 	// Блок історії першим у «Огляд» (TZ-04 v1.2): 5 останніх, решта по кнопці.
