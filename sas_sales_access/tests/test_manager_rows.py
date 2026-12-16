@@ -118,9 +118,10 @@ class TestManagerRows(IntegrationTestCase):
         b_row = _row_name(self.customer.name, self.b)
         update_manager_row(b_row, "abc", "C")
         update_manager_row(b_row, "retention", "7")
-        update_manager_row(b_row, "acquired_note", "знайшли на виставці")
-        row = frappe.db.get_value("Customer Manager", b_row, ["abc", "retention", "acquired_note"], as_dict=True)
-        self.assertEqual((row.abc, row.retention, row.acquired_note), ("C", 7, "знайшли на виставці"))
+        # «Знайомство (текст)» вилучено з ERP (рішення власника 2026-12-16) — беремо інше поле.
+        update_manager_row(b_row, "next_call_date", nowdate())
+        row = frappe.db.get_value("Customer Manager", b_row, ["abc", "retention", "next_call_date"], as_dict=True)
+        self.assertEqual((row.abc, row.retention, str(row.next_call_date)), ("C", 7, nowdate()))
 
     def test_admin_edit_refreshes_cluster(self):
         frappe.set_user("Administrator")

@@ -429,8 +429,9 @@ def _select(values):
 CUSTOMER_MANAGER_CUSTOM_FIELDS = [
     {"fieldname": "ad_channel", "label": "Рекламний канал", "fieldtype": "Select", "options": _select(AD_CHANNEL_VALUES), "insert_after": "user"},
     {"fieldname": "acquired_date", "label": "Дата знайомства", "fieldtype": "Date", "insert_after": "ad_channel"},
-    {"fieldname": "acquired_note", "label": "Знайомство (текст)", "fieldtype": "Small Text", "insert_after": "acquired_date"},
-    {"fieldname": "client_type", "label": "Тип клієнта", "fieldtype": "Select", "options": _select(CLIENT_TYPE_VALUES), "insert_after": "acquired_note"},
+    # «Знайомство (текст)» (acquired_note) вилучено рішенням власника 2026-12-16:
+    # з ERP і з персональної синхронізації (TZ-06 §4.2).
+    {"fieldname": "client_type", "label": "Тип клієнта", "fieldtype": "Select", "options": _select(CLIENT_TYPE_VALUES), "insert_after": "acquired_date"},
     {"fieldname": "abc", "label": "ABC", "fieldtype": "Data", "insert_after": "client_type"},
     {"fieldname": "ltv", "label": "LTV", "fieldtype": "Currency", "insert_after": "abc"},
     {"fieldname": "retention", "label": "Retention (покупок)", "fieldtype": "Int", "insert_after": "ltv"},
@@ -452,6 +453,12 @@ def ensure_customer_manager_base():
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
     create_custom_fields({"Customer Manager": CUSTOMER_MANAGER_CUSTOM_FIELDS}, ignore_validate=True)
+    # Вилучення поля «Знайомство (текст)» (рішення власника 2026-12-16):
+    # create_custom_fields не видаляє старі поля — чистимо ідемпотентно.
+    removed_cf = "Customer Manager-acquired_note"
+    if frappe.db.exists("Custom Field", removed_cf):
+        frappe.delete_doc("Custom Field", removed_cf, ignore_permissions=True)
+        frappe.clear_cache(doctype="Customer Manager")
     # create_custom_fields не оновлює вже створені поля: синхронізуємо видимість у таблиці.
     for f in CUSTOMER_MANAGER_CUSTOM_FIELDS:
         cf = f"Customer Manager-{f['fieldname']}"

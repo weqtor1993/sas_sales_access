@@ -11,13 +11,16 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, getdate, now_datetime, nowdate
 
 from . import dictionaries as d
 
 ADMIN_ROLE = "System Manager"
 ROW_DOCTYPE = "Customer Manager"
 LOG_DOCTYPE = "SAS Call Log Entry"
+# Архів видалених записів історії (рішення власника 2026-12-16, п.3):
+# перед видаленням запис копіюється сюди; кнопок в UI поки немає.
+ARCHIVE_DOCTYPE = "SAS Call Log Archive"
 
 # Варіанти зняття з продзвону (форма зняття, TZ-01 §4.4).
 RELEASE_VARIANTS = {
@@ -471,3 +474,30 @@ def admin_add_note(customer, manager, result, text=None):
         frappe.throw(_("Для результату «{0}» опишіть резюме.").format(result))
     entry = _log(customer, result, text, manager=manager)
     return {"name": entry.name, "customer": customer, "manager": manager, "result": result}
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_call_log_entry(name):
+    """Видалення запису історії дзвінків з архівуванням (рішення власника 2026-12-16).
+
+    Перед видаленням запис копіюється в `SAS Call Log Archive` (з deleted_at/deleted_by),
+    потім оригінал видаляється. Кнопок в UI поки немає — лише серверний метод.
+    Видаляти може тільки адміністратор.
+    """
+    if not is_admin():
+        frappe.throw(_("Видаляти записи історії дзвінків може тільки адміністратор."), frappe.PermissionError)
+    entry = frappe.get_doc(LOG_DOCTYPE, name)
+    frappe.get_doc(
+        {
+            "doctype": ARCHIVE_DOCTYPE,
+            "customer": entry.customer,
+            "manager": entry.manager,
+            "entry_date": entry.entry_date,
+            "result": entry.result,
+            "text": entry.text,
+            "author": entry.author,
+            "created_at": entry.created_at or entry.creation,
+        }
+    ).insert(ignore_permissions=True)
+    frappe.delete_doc(LOG_DOCTYPE, name, ignore_permissions=True)
+    return {"name": name, "archived_in": ARCHIVE_DOCTYPE}
