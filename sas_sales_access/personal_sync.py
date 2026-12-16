@@ -610,7 +610,9 @@ def _import_row(cid, row, idx, row_fields, manager_email, report, dry_run):
     # Причина зняття без CJ=УВ — технічно припустимо (адмін), але помічаємо у звіті (T12).
     if "removal_reason" in updates:
         final_cj = str(updates.get("customer_journey", current.get("customer_journey") or ""))
-        if final_cj != d.CJ_WITHDRAWN:
+        # «УВ» — значення CJ з dictionaries.md §1 (CJ_NOT_BOUGHT_RELEASE); окремої
+        # константи немає, порівнюємо з літералом (§4.2 ТЗ-06 п.16).
+        if final_cj != "УВ":
             report["workflow_notes"].append({"customer": cid, "note": f"removal_reason={updates['removal_reason']} без CJ=УВ (CJ={final_cj or 'порожньо'}) — перевірити на T12"})
 
     _import_resume(cid, cell("Резюме"), manager_email, report, dry_run)
