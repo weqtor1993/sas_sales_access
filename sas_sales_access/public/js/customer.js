@@ -260,6 +260,7 @@ frappe.provide("sas.calls");
 		const when = row.entry_date
 			? row.entry_date.split("-").reverse().join(".")
 			: __("без дати");
+		// Результат у рядку історії не показуємо (рішення власника 2026-12-18): лише дата · автор · резюме.
 		const text = row.text ? ` — ${esc(row.text)}` : "";
 		let actions = "";
 		if (can_edit_entry(row)) {
@@ -270,7 +271,7 @@ frappe.provide("sas.calls");
 				`<button class="btn btn-light-danger sas-hist-btn sas-hist-del" style="padding:0 5px;font-size:11px;line-height:1.2;" title="${esc(__("Видалити"))}">🗑</button></span>`;
 		}
 		return `<div class="sas-history-item" data-entry="${esc(row.name)}" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
-			`${actions}<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
+			`${actions}<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)}${text}</div>`;
 	}
 
 	// Редагування запису: дата розмови і резюме (update_call_log_entry). Поле «результат» не чіпаємо —
@@ -303,7 +304,8 @@ frappe.provide("sas.calls");
 				.appendTo(phrases)
 				.on("click", () => dialog.set_value("text", phrase));
 		});
-		dialog.body.append(phrases);
+		// Додаємо блок фраз окремим DOM-вузлом (не jQuery-об'єктом — інакше Frappe вставить [object Object]).
+		dialog.body.append(phrases[0]);
 		dialog.set_values({ entry_date: row.entry_date || null, text: row.text || null });
 		dialog.show();
 	}
