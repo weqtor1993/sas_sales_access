@@ -12,6 +12,7 @@
 # Записати» зберігається (рішення власника 2026-12-11).
 
 import json
+from datetime import timedelta
 
 import frappe
 
@@ -59,8 +60,89 @@ def export_sheets(sheet_id, dry_run=True, limit=None, offset=None):
 JOB_DOCTYPE = "SAS Sheets Sync Job"
 
 
+# Баг 2026-12-16: при жорсткому вбивстві контейнера/воркера `finally` у
+# run_sheets_job не спрацьовує — Job лишається Queued/Running назавжди, і кожен
+# новий запуск блокується помилкою «Синхронізація вже виконується».
+STALE_GRACE_MINUTES = 30
+
+
+def _rq_long_job_blob():
+    """Тексти задач у черзі та в воркера queue=long — для пошуку задачі за іменем Job.
+
+    RQ 2.6: задачі в черзі — безпосередньо в queue (get_job_ids), задачі у воркера —
+    у started_job_registry.get_job_ids(); модель дістаємо через fetch_job.
+    """
+    from frappe.utils.background_jobs import get_queue
+
+    queue = get_queue("long")
+    job_ids = list(queue.get_job_ids()) + list(
+        queue.started_job_registry.get_job_ids()
+    )
+    parts = []
+    for jid in job_ids:
+        try:
+            model = queue.fetch_job(jid)
+        except Exception:
+            continue
+        if model is not None:
+            parts.append(
+                "{0} {1} {2}".format(
+                    getattr(model, "description", ""),
+                    getattr(model, "kwargs", ""),
+                    getattr(model, "args", ""),
+                )
+            )
+    return " ".join(parts)
+
+
+def _release_stale_jobs():
+    """§3.3.1: розблокувати задачі, завислі після рестарту воркера/контейнера.
+
+    Задача вважається завислою, якщо статус Queued/Running, але її немає в чергах
+    RQ (queue=long) і минуло більше STALE_GRACE_MINUTES від старту/створення.
+    Якщо чергу перевірити не вдалося — нічого не розблоковуємо (консервативно).
+    """
+    active = frappe.get_all(
+        JOB_DOCTYPE,
+        filters={"status": ["in", ["Queued", "Running"]]},
+        fields=["name", "started_on", "creation"],
+    )
+    if not active:
+        return
+    try:
+        rq_blob = _rq_long_job_blob()
+    except Exception:
+        return
+    now = frappe.utils.now_datetime()
+    for a in active:
+        if a["name"] in rq_blob:
+            continue
+        ref = a.get("started_on") or a.get("creation")
+        if not ref or now - frappe.utils.get_datetime(ref) < timedelta(
+            minutes=STALE_GRACE_MINUTES
+        ):
+            continue
+        frappe.db.set_value(
+            JOB_DOCTYPE,
+            a["name"],
+            {
+                "status": "Error",
+                "error_message": (
+                    "Зависла задача: фоновий воркер був перезапустений/зупинений "
+                    "під час виконання. Задачу можна запустити повторно."
+                ),
+                "finished_on": frappe.utils.now(),
+            },
+        )
+    frappe.db.commit()
+
+
 def _has_active_job():
-    """§3.3.1: одночасно виконується лише одна задача імпорту/експорту."""
+    """§3.3.1: одночасно виконується лише одна задача імпорту/експорту.
+
+    Спершу звільняємо «завислі» записи (рестарт воркера), потім перевіряємо.
+    """
+    _release_stale_jobs()
     return frappe.db.exists(
         JOB_DOCTYPE, {"status": ["in", ["Queued", "Running"]]}
     )

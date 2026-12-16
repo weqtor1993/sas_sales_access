@@ -7,6 +7,7 @@ Google-таблицю емулює FakeSheet (як у test_sheets_buttons.py): �
 """
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import frappe
@@ -227,6 +228,54 @@ class TestSheetsJob(IntegrationTestCase):
         frappe.set_user("Administrator")
         with patch.object(api.frappe, "enqueue"):
             api.start_sheets_job("import", "fake-sheet-id", dry_run=True)
+            with self.assertRaises(frappe.ValidationError):
+                api.start_sheets_job("export", "fake-sheet-id", dry_run=True)
+
+    def test_stale_running_job_is_released(self):
+        # Баг 2026-12-16: Job лишається Running після вбивства воркера/контейнера.
+        # Нова задача має розблокувати завислу (старшу за grace-період) і запуститись.
+        frappe.set_user("Administrator")
+        # Прибрати свіжі Queued/Running задачі від попередніх тестів (вони б
+        # блокували старт, бо ще не «зависли»).
+        for name in frappe.get_all(
+            "SAS Sheets Sync Job",
+            filters={"status": ["in", ["Queued", "Running"]]},
+            pluck="name",
+        ):
+            frappe.db.set_value("SAS Sheets Sync Job", name, "status", "Error")
+        frappe.db.commit()
+        stale = frappe.get_doc(
+            {
+                "doctype": "SAS Sheets Sync Job",
+                "mode": "import",
+                "sheet_id": "fake-sheet-id",
+                "status": "Running",
+            }
+        ).insert(ignore_permissions=True)
+        old = (frappe.utils.now_datetime() - timedelta(minutes=120)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        frappe.db.set_value("SAS Sheets Sync Job", stale.name, "started_on", old)
+        frappe.db.commit()
+        with patch.object(api.frappe, "enqueue"):
+            result = api.start_sheets_job("import", "fake-sheet-id", dry_run=True)
+        self.assertNotEqual(result["job"], stale.name)
+        self.assertEqual(
+            frappe.db.get_value("SAS Sheets Sync Job", stale.name, "status"), "Error"
+        )
+
+    def test_fresh_running_job_still_blocks(self):
+        # Свіжа задача (< grace-період) не розблоковується — конкурентність §3.3.1.
+        frappe.set_user("Administrator")
+        fresh = frappe.get_doc(
+            {
+                "doctype": "SAS Sheets Sync Job",
+                "mode": "import",
+                "sheet_id": "fake-sheet-id",
+                "status": "Running",
+            }
+        ).insert(ignore_permissions=True)
+        with patch.object(api.frappe, "enqueue"):
             with self.assertRaises(frappe.ValidationError):
                 api.start_sheets_job("export", "fake-sheet-id", dry_run=True)
 
