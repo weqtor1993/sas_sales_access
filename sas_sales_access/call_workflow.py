@@ -19,7 +19,7 @@ ADMIN_ROLE = "System Manager"
 ROW_DOCTYPE = "Customer Manager"
 LOG_DOCTYPE = "SAS Call Log Entry"
 # Архів видалених записів історії (рішення власника 2026-12-16, п.3):
-# перед видаленням запис копіюється сюди; кнопок в UI поки немає.
+# перед видаленням запис копіюється сюди. В UI архів не показується.
 ARCHIVE_DOCTYPE = "SAS Call Log Archive"
 
 # Варіанти зняття з продзвону (форма зняття, TZ-01 §4.4).
@@ -479,17 +479,48 @@ def admin_add_note(customer, manager, result, text=None):
     return {"name": entry.name, "customer": customer, "manager": manager, "result": result}
 
 
+def _check_entry_permission(entry):
+    """Варіант А (рішення власника 2026-12-18): адмін — будь-який запис; менеджер — лише свій (автор)."""
+    if not is_admin() and entry.author != frappe.session.user:
+        frappe.throw(
+            _("Можна редагувати й видаляти лише власні записи історії дзвінків."),
+            frappe.PermissionError,
+        )
+
+
+@frappe.whitelist(methods=["POST"])
+def update_call_log_entry(name, entry_date=None, result=None, text=None):
+    """Редагування запису історії дзвінків (рішення власника 2026-12-18).
+
+    Міняються дата розмови, результат і резюме; автор і рядок менеджера — лишаються.
+    Права: адмін — будь-який запис, менеджер — лише свій (варіант А).
+    """
+    entry = frappe.get_doc(LOG_DOCTYPE, name)
+    _check_entry_permission(entry)
+    if result is not None:
+        _ensure_choice(result, d.CALL_RESULTS, "Невідомий результат дзвінка: {0}")
+        if result in (d.RESULT_TALK, d.RESULT_OTHER) and not (text if text is not None else entry.text or "").strip():
+            frappe.throw(_("Для результату «{0}» опишіть резюме.").format(result))
+    if entry_date is not None:
+        entry.entry_date = getdate(entry_date) if str(entry_date).strip() else None
+    if result is not None:
+        entry.result = result
+    if text is not None:
+        entry.text = (text or "").strip() or None
+    entry.save(ignore_permissions=True)
+    return {"name": name}
+
+
 @frappe.whitelist(methods=["POST"])
 def delete_call_log_entry(name):
     """Видалення запису історії дзвінків з архівуванням (рішення власника 2026-12-16).
 
     Перед видаленням запис копіюється в `SAS Call Log Archive` (з deleted_at/deleted_by),
-    потім оригінал видаляється. Кнопок в UI поки немає — лише серверний метод.
-    Видаляти може тільки адміністратор.
+    потім оригінал видаляється. Архів в UI не показується.
+    Права: адмін — будь-який запис, менеджер — лише свій (варіант А, рішення 2026-12-18).
     """
-    if not is_admin():
-        frappe.throw(_("Видаляти записи історії дзвінків може тільки адміністратор."), frappe.PermissionError)
     entry = frappe.get_doc(LOG_DOCTYPE, name)
+    _check_entry_permission(entry)
     frappe.get_doc(
         {
             "doctype": ARCHIVE_DOCTYPE,

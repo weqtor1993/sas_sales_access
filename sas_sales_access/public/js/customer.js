@@ -53,6 +53,9 @@ frappe.provide("sas.calls");
 		return frappe.user.has_role("System Manager");
 	}
 
+	// Кеш рядків історії за name — для кнопок ✎/🗑 (get_call_history повертає повні дані рядка).
+	const sas_hist_rows = {};
+
 	// Чи призначений поточний користувач клієнту (є рядок Customer Manager). Адмін без рядка — лише історія.
 	function has_own_row(frm) {
 		return (frm.doc.managers || []).some((r) => r.user === frappe.session.user);
@@ -245,15 +248,74 @@ frappe.provide("sas.calls");
 
 	// ---- історія дзвінків (TZ-04 T02, T04, T07; v1.2 — першим блоком «Огляд» і колонками таблиці) ----
 
-	function history_item(row) {
+	// Права на дії з записом (варіант А, рішення власника 2026-12-18): адмін — будь-який,
+	// менеджер — лише свій. Кнопки показуємо тільки якщо дію дозволено.
+	function can_edit_entry(row) {
+		return is_admin() || row.author === frappe.session.user;
+	}
+
+	function history_item(row, customer, refresh) {
 		// Показуємо дату розмови (entry_date), а не час створення запису (creation):
 		// інакше імпортовані записи показували б дату імпорту (рішення власника 2026-12-17).
 		const when = row.entry_date
 			? row.entry_date.split("-").reverse().join(".")
 			: __("без дати");
 		const text = row.text ? ` — ${esc(row.text)}` : "";
-		return `<div class="sas-history-item" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
-			`<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
+		let actions = "";
+		if (can_edit_entry(row)) {
+			actions =
+				`<span class="float-right">` +
+				`<button class="btn btn-default btn-xs mr-1 sas-hist-edit" title="${esc(__("Редагувати"))}">✎</button>` +
+				`<button class="btn btn-danger btn-xs sas-hist-del" title="${esc(__("Видалити"))}">🗑</button></span>`;
+		}
+		return `<div class="sas-history-item" data-entry="${esc(row.name)}" style="padding:6px 0;border-bottom:1px solid var(--border-color);">` +
+			`${actions}<span class="text-muted small">${esc(when)}</span> · ${esc(row.author_name || row.author)} · <b>${esc(row.result)}</b>${text}</div>`;
+	}
+
+	// Редагування запису: дата розмови, результат і резюме (update_call_log_entry).
+	function open_edit_entry_dialog(customer, row, refresh) {
+		load_dicts((d) => {
+			const dialog = new frappe.ui.Dialog({
+				title: __("Редагувати запис дзвінка"),
+				fields: [
+					{ fieldname: "entry_date", label: __("Дата розмови"), fieldtype: "Date" },
+					{ fieldname: "result", label: __("Результат"), fieldtype: "Select", options: d.results, reqd: 1 },
+					{ fieldname: "text", label: __("Резюме"), fieldtype: "Small Text", description: __("Для розмови і «інше» обов'язково.") },
+				],
+				primary_action_label: __("Зберегти"),
+				primary_action(values) {
+					frappe.call({
+						method: "sas_sales_access.call_workflow.update_call_log_entry",
+						args: { name: row.name, entry_date: values.entry_date || null, result: values.result, text: values.text || null },
+						freeze: true,
+						callback() {
+							dialog.hide();
+							refresh();
+							frappe.show_alert({ message: __("Запис оновлено"), indicator: "green" });
+						},
+					});
+				},
+			});
+			dialog.set_values({ entry_date: row.entry_date || null, result: row.result, text: row.text || null });
+			dialog.show();
+		});
+	}
+
+	// Видалення з підтвердженням; сервер архівує запис у SAS Call Log Archive (архів в UI не показується).
+	function delete_entry_with_confirm(customer, row, refresh) {
+		frappe.confirm(
+			__("Видалити запис історії дзвінків? Запис архівується."),
+			() =>
+				frappe.call({
+					method: "sas_sales_access.call_workflow.delete_call_log_entry",
+					args: { name: row.name },
+					freeze: true,
+					callback() {
+						refresh();
+						frappe.show_alert({ message: __("Запис видалено (архівовано)"), indicator: "orange" });
+					},
+				}),
+		);
 	}
 
 	// Список історії: 5 записів, решта — по «Показати ще». opts.manager — лише рядок цього менеджера.
@@ -275,7 +337,11 @@ frappe.provide("sas.calls");
 				callback(r) {
 					const res = r.message || { rows: [], has_more: false };
 					if (start === 0) list.empty();
-					res.rows.forEach((row) => list.append(history_item(row)));
+					res.rows.forEach((row) => {
+						row.customer = customer;
+						sas_hist_rows[row.name] = row;
+						list.append(history_item(row, customer, () => load(start)));
+					});
 					if (start === 0 && !res.rows.length) {
 						list.append(`<div class="text-muted small">${esc(__("Записів ще немає."))}</div>`);
 					}
@@ -290,6 +356,27 @@ frappe.provide("sas.calls");
 		}
 		load(0);
 	}
+
+	// Делеговані кнопки ✎/🗑 у списку історії (і в «Огляд», і в колонках «По менеджерах»).
+	$(document)
+		.off("click.sas_hist", ".sas-history-item .sas-hist-edit, .sas-history-item .sas-hist-del")
+		.on("click.sas_hist", ".sas-history-item .sas-hist-edit, .sas-history-item .sas-hist-del", function () {
+			const item = $(this).closest(".sas-history-item");
+			const name = item.attr("data-entry");
+			const row = sas_hist_rows[name];
+			if (!row) return;
+			// Перемалювати саме той список, у якому жив запис: блок «Огляд» (без фільтра по менеджеру)
+			// або колонку менеджера у вкладці «По менеджерах».
+			const box = item.closest(".sas-history");
+			const container = box.length ? box.parent() : item.parent();
+			const cell = $(container).closest("td.sas-col-history");
+			const opts = cell.length
+				? { manager: cell.attr("data-user"), compact: true }
+				: { compact: false };
+			const refresh = () => render_history(container, row.customer, opts);
+			if ($(this).hasClass("sas-hist-edit")) open_edit_entry_dialog(customer, row, refresh);
+			else delete_entry_with_confirm(customer, row, refresh);
+		});
 
 	// Блок історії першим у «Огляд» (TZ-04 v1.2): 5 останніх, решта по кнопці.
 	function render_call_history_block(frm) {

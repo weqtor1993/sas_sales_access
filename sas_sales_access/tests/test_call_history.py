@@ -47,6 +47,7 @@ class TestCallHistory(IntegrationTestCase):
     def tearDownClass(cls):
         frappe.set_user("Administrator")
         frappe.db.delete("SAS Call Log Entry", {"customer": cls.customer.name})
+        frappe.db.delete("SAS Call Log Archive", {"customer": cls.customer.name})
         frappe.delete_doc("Customer", cls.customer.name, force=1, ignore_permissions=True)
         super().tearDownClass()
 
@@ -156,6 +157,68 @@ class TestCallHistory(IntegrationTestCase):
         self.assertTrue(rows)
         self.assertTrue(all(r.manager == self.a for r in rows))
         self.assertEqual(len(rows), 3)  # два записи менеджера A + нотатка адміна на його рядок
+
+    # ---- редагування і видалення з архівуванням (рішення власника 2026-12-18, варіант А) ----
+
+    def _entry(self, author=None):
+        frappe.set_user(author or "Administrator")
+        result = cw._log(self.customer.name, "НБ", "старий текст")
+        return result.name
+
+    def test_update_entry_fields(self):
+        name = self._entry()
+        cw.update_call_log_entry(name, entry_date="2026-12-01", result="розмова", text="новий текст")
+        entry = frappe.get_doc("SAS Call Log Entry", name)
+        self.assertEqual(str(entry.entry_date), "2026-12-01")
+        self.assertEqual((entry.result, entry.text), ("розмова", "новий текст"))
+
+    def test_update_requires_text_for_talk(self):
+        # запис без тексту (НБ) → результат «розмова» без резюме заборонений
+        name = self._entry()
+        frappe.db.set_value("SAS Call Log Entry", name, "text", None)
+        with self.assertRaises(frappe.ValidationError):
+            cw.update_call_log_entry(name, result="розмова")
+        # якщо текст уже є — змінювати результат можна без нового тексту
+        cw.update_call_log_entry(name, text="було резюме", result=None)
+        cw.update_call_log_entry(name, result="розмова")
+        self.assertEqual(frappe.db.get_value("SAS Call Log Entry", name, "result"), "розмова")
+
+    def test_update_rejects_unknown_result(self):
+        name = self._entry()
+        with self.assertRaises(frappe.ValidationError):
+            cw.update_call_log_entry(name, result="неіснуючий")
+
+    def test_manager_can_edit_own_entry(self):
+        frappe.set_user(self.a)
+        entry = cw._log(self.customer.name, "НБ", "текст менеджера")
+        cw.update_call_log_entry(entry.name, text="виправлено менеджером")
+        self.assertEqual(frappe.db.get_value("SAS Call Log Entry", entry.name, "text"), "виправлено менеджером")
+
+    def test_manager_cannot_edit_others_entry(self):
+        admin_entry = self._entry()  # запис адміна
+        frappe.set_user(self.a)
+        with self.assertRaises(frappe.PermissionError):
+            cw.update_call_log_entry(admin_entry, text="спроба")
+
+    def test_manager_cannot_delete_others_entry(self):
+        admin_entry = self._entry()
+        frappe.set_user(self.a)
+        with self.assertRaises(frappe.PermissionError):
+            cw.delete_call_log_entry(admin_entry)
+        self.assertTrue(frappe.db.exists("SAS Call Log Entry", admin_entry))
+
+    def test_delete_archives_before_removing(self):
+        frappe.db.delete("SAS Call Log Archive", {"customer": self.customer.name})
+        name = self._entry()
+        cw.delete_call_log_entry(name)
+        self.assertFalse(frappe.db.exists("SAS Call Log Entry", name))
+        archived = frappe.get_all(
+            "SAS Call Log Archive",
+            filters={"customer": self.customer.name, "text": "старий текст"},
+            fields=["name", "deleted_by", "result"],
+        )
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(archived[0].deleted_by, "Administrator")
 
     def test_page_size_is_capped(self):
         frappe.set_user("Administrator")
