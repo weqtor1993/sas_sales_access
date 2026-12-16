@@ -18,14 +18,41 @@
   збігаються — `frappe.ValidationError` (строга перевірка, §5.1);
 - `wipe` недоступний (заборонене правило AGENTS.md).
 
+Фаза 4 (T11–T12): імпорт персональної таблиці → ERP.
+- колонка «ID клієнта» — ключ пошуку рядка `Customer Manager` (parent + user);
+- порожні комірки НЕ очищують існуючі значення (§5.2 аналог §5.3 ТЗ-02);
+- `cluster` і `last_contact_date` — read-only, не імпортуються (§3, §5.2);
+- дати приймаються як дд.мм.рррр і дд.мм.рр (два останні розряди року → 20xx);
+- «Резюме» (§4.3 + рішення власника 2026-12-17): кожен рядок — окремий запис
+  `SAS Call Log Entry`; цільовий формат рядка «дд.мм.рррр - текст» (розділювач
+  " - "), але парсер приймає й пробіл, і тире/дефіс/крапку, і приклеєний текст;
+  дата дд.мм.рр → 20рр; рядок без дати зовсім → `entry_date` порожня + заглушка
+  «невідомо — " перед текстом (рішення власника); рядок із датою без року
+  (дд.мм) → `entry_date` порожня, текст цілком (рік не вигадуємо);
+  рядок-помітка обрізки експорту («…і ще N старих записів») — пропускається;
+- заборонені для прямого застосування значення CJ (УВ/0/недоступний/закрилися/
+  міський/війна/розсилка) при імпорті НЕ застосовуються напряму — у звіт
+  `workflow_skipped` (рішення T12, узгодити з воркфлоу зняття);
+- дедуплікація історії: запис із тим же `entry_date` і тим самим текстом
+  (нормалізація пробілів) уже існує — не створюється (§4.3);
+- dry-run за замовчуванням.
+
 Запуск (dry-run за замовчуванням):
     bench --site frontend execute sas_sales_access.personal_sync.export_personal \
         --kwargs "{'manager_email': 'okt1ua.manager@gmail.com', 'limit': 10, 'dry_run': True}"
+    bench --site frontend execute sas_sales_access.personal_sync.import_personal \
+        --kwargs "{'manager_email': 'okt1ua.manager@gmail.com', 'dry_run': True}"
 """
+
+import re
+from datetime import date as _date, datetime as _datetime, time as _time
 
 import frappe
 import gspread as gs
 
+from . import dictionaries as d
+from .call_workflow import refresh_cluster
+from .install import AD_CHANNEL_VALUES
 from .sheets_export import _get_client, _to_sheet_date, sync_stamp
 
 # Колонки персонального листа менеджера: (поле/ключ джерела, заголовок у листі).
@@ -56,6 +83,10 @@ PERSONAL_TITLES = [t for _, t in PERSONAL_COLUMNS]
 # Межі комірки «Резюме» (§4.3): ліміт Google Sheets — 50 000 символів, беремо запас.
 RESUME_MAX_ENTRIES = 200
 RESUME_MAX_CHARS = 40_000
+
+# Заглушка для записів резюме без дати (рішення власника 2026-12-17): entry_date
+# лишається порожньою (поле Date не приймає текст), а в текст додається префікс.
+RESUME_NO_DATE_MARKER = "невідомо"
 
 
 def get_personal_sync_config(manager_email):
@@ -99,7 +130,8 @@ def get_manager_customers(manager_email, limit=None):
 def resume_text(customer, manager_email):
     """Історія резюме по клієнту для менеджера в одну комірку (§4.3, рішення A-06).
 
-    Формат: «дд.мм.рррр — текст», один запис = один рядок, найновіші зверху.
+    Формат: «дд.мм.рррр - текст» (розділювач « - », рішення власника 2026-12-17),
+    один запис = один рядок, найновіші зверху.
     Обрізка: максимум RESUME_MAX_ENTRIES записів або RESUME_MAX_CHARS символів;
     старіші відкидаються з поміткою «…і ще N старих записів (див. ERP)».
     """
@@ -120,7 +152,12 @@ def resume_text(customer, manager_email):
         except Exception:
             stamp = ""
         text = " ".join((e.get("text") or "").split())
-        line = f"{stamp} — {text}" if stamp else text
+        if not stamp and not text.lower().startswith(RESUME_NO_DATE_MARKER):
+            # Запис без дати → у комірку йде з заглушкою (§4.3, рішення 2026-12-17).
+            line = f"{RESUME_NO_DATE_MARKER} - {text}"
+        else:
+            # Цільовий роздільник « - » (рішення власника 2026-12-17).
+            line = f"{stamp} - {text}" if stamp else text
         if len(lines) >= RESUME_MAX_ENTRIES or chars + len(line) + 1 > RESUME_MAX_CHARS:
             break
         lines.append(line)
@@ -296,3 +333,295 @@ def _print_dry_run(report, new_rows):
     for row in new_rows:
         print([row[t] for t in PERSONAL_TITLES])
     print("DRY RUN: лист не змінювався.")
+
+
+# ---- імпорт персональної таблиці → ERP (Фаза 4, T11) ----
+
+# Колонки-джерела для імпорту (§3): name/resume/cluster/last_contact_date/synced — ні.
+_IMPORT_SKIP = {"name", "resume", "synced", "cluster", "last_contact_date"}
+_IMPORT_DATE_FIELDS = {"acquired_date", "last_purchase_date", "next_call_date"}
+_ABC_VALUES = ["A+", "A", "B", "C"]  # §4.2: ABC — A+/A/B/C
+
+_SELECT_SOURCES = {
+    "ad_channel": AD_CHANNEL_VALUES,
+    "client_type": d.CLIENT_TYPE_VALUES,
+    "abc": _ABC_VALUES,
+    "customer_journey": d.CUSTOMER_JOURNEY_VALUES,
+    "funnel_stage": d.FUNNEL_VALUES,
+    "competitor": d.COMPETITOR_VALUES,
+    "removal_reason": d.REMOVAL_REASONS,
+}
+
+# Дата на початку рядка «Резюме»: дд.мм[.рррр|.рр], далі будь-які розділювачі.
+_RESUME_DATE_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?")
+_RESUME_SEPARATOR_RE = re.compile(r"^[\s\-–—.:,]+")
+
+
+def _from_sheet_date(value):
+    """Дата з таблиці → ISO YYYY-MM-DD або None (порожньо/невалідною).
+
+    Приймає дд.мм.рррр і дд.мм.рр (рішення 2026-12-16: у персональних таблицях
+    часто два останні розряди року — 27.10.22 → 2022-10-27).
+    """
+    s = str(value or "").strip()
+    if not s:
+        return None
+    for fmt in ("%d.%m.%Y", "%d.%m.%y"):
+        try:
+            return _datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_resume_line(line):
+    """Рядок «Резюме» → (entry_date ISO або None, text) або None для порожнього.
+
+    Правила (§4.3 ТЗ-06 + дані власника 2026-12-16):
+    - «дд.мм.рррр текст» / «дд.мм.рррртоділ» — дата в entry_date, text — решток;
+    - «дд.мм текст» (без року) — рік НЕ вигадуємо: entry_date=None, весь рядок
+      лишається текстом (дата збережена в ньому);
+    - «невідомо — текст», рядки без дати — entry_date=None, текст цілком;
+    - невалідна дата (32.13 тощо) — як без дати.
+    """
+    stripped = str(line or "").strip()
+    if not stripped:
+        return None
+    m = _RESUME_DATE_RE.match(stripped)
+    if not m:
+        return None, stripped
+    day, month = int(m.group(1)), int(m.group(2))
+    year_raw = m.group(3)
+    rest = _RESUME_SEPARATOR_RE.sub("", stripped[m.end():])
+    if not year_raw:
+        return None, stripped  # без року — цілий рядок текстом
+    year = int(year_raw) if len(year_raw) == 4 else (2000 + int(year_raw) if int(year_raw) < 69 else 1900 + int(year_raw))
+    try:
+        entry_date = _date(year, month, day).isoformat()
+    except ValueError:
+        return None, stripped  # невалідна дата — цілий рядок текстом
+    return entry_date, rest
+
+
+def _same_value(field, current, new):
+    """Порівняння з поточним значенням (дати/числа — за типом)."""
+    if field in ("ltv", "retention"):
+        try:
+            return float(str(current or 0).replace(",", ".")) == float(new)
+        except (TypeError, ValueError):
+            return False
+    if not current:
+        return False
+    if field in _IMPORT_DATE_FIELDS:
+        return str(current)[:10] == str(new)
+    return str(current) == str(new)
+
+
+def _import_resume(cid, cell, manager_email, report, dry_run):
+    """Комірка «Резюме» → нові записи SAS Call Log Entry (§4.3)."""
+    stats = report["resume"]
+    if not cell or not str(cell).strip():
+        return
+    existing = frappe.get_all(
+        "SAS Call Log Entry",
+        filters={"customer": cid, "manager": manager_email},
+        fields=["entry_date", "text"],
+    )
+    existing_keys = {(str(e.entry_date or "")[:10], " ".join((e.text or "").split())) for e in existing}
+    new_entries = []
+    for line in str(cell).split("\n"):
+        stripped_line = line.strip()
+        if stripped_line.startswith("…"):
+            # Помітка обрізки експорту («…і ще N старих записів (див. ERP)») — не запис.
+            stats["truncation_skipped"] += 1
+            continue
+        parsed = _parse_resume_line(line)
+        if not parsed:
+            continue
+        stats["lines"] += 1
+        entry_date, text = parsed
+        if not text.strip():
+            stats["empty_text"] += 1
+            continue
+        if (
+            entry_date is None
+            and not _RESUME_DATE_RE.match(text)  # дд.мм без року — дата в тексті є
+            and not text.lower().startswith(RESUME_NO_DATE_MARKER)
+        ):
+            # Рядок зовсім без дати → заглушка «невідомо» (рішення власника 2026-12-17).
+            text = f"{RESUME_NO_DATE_MARKER} — {text}"
+        key = (entry_date or "", " ".join(text.split()))
+        if key in existing_keys:
+            stats["existing"] += 1
+            continue
+        new_entries.append({"entry_date": entry_date, "text": text})
+    stats["no_date"] += sum(1 for e in new_entries if not e["entry_date"])
+    stats["created"] += len(new_entries)
+    if dry_run or not new_entries:
+        return
+    for e in new_entries:
+        created_at = None
+        if e["entry_date"]:
+            # created_at від дати запису — щоб повторний експорт (§4.3) сортував історію хронологічно.
+            created_at = _datetime.combine(_date.fromisoformat(e["entry_date"]), _time(12, 0))
+        frappe.get_doc(
+            {
+                "doctype": "SAS Call Log Entry",
+                "customer": cid,
+                "manager": manager_email,
+                "author": manager_email,
+                "entry_date": e["entry_date"] or None,
+                "result": d.RESULT_OTHER,
+                "text": e["text"],
+                "created_at": created_at,
+            }
+        ).insert(ignore_permissions=True)
+
+
+def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=True, limit=None):
+    """Імпорт персональної таблиці менеджера в ERP (TZ-06 Фаза 4, T11).
+
+    dry-run за замовчуванням: звіт у консоль, без запису. `limit` — перші N рядків
+    (для перевірки на малій вибірці). Порожні комірки існуючі значення не очищують.
+    """
+    if isinstance(dry_run, str):
+        dry_run = dry_run.strip().lower() != "false"
+    manager_email = (manager_email or "").strip().lower()
+    config = get_personal_sync_config(manager_email)
+    sheet_id = sheet_id or (config.spreadsheet_id if config else None)
+    sheet_name = sheet_name or (config.sheet_name if config else None)
+
+    report = {
+        "manager": manager_email,
+        "sheet_id": sheet_id,
+        "sheet_name": sheet_name,
+        "dry_run": dry_run,
+        "rows_total": 0,
+        "rows_updated": 0,
+        "cells_changed": 0,
+        "not_found": [],
+        "skipped_values": [],
+        "workflow_skipped": [],
+        "workflow_notes": [],
+        "resume": {"lines": 0, "created": 0, "existing": 0, "no_date": 0, "empty_text": 0, "truncation_skipped": 0},
+        "errors": [],
+    }
+
+    if not manager_email:
+        raise frappe.ValidationError("Вкажіть manager_email або переконайтесь, що налаштування є в SAS Personal Sync Settings.")
+    if not sheet_id or not sheet_name:
+        raise frappe.ValidationError(f"Немає налаштувань персональної синхронізації для {manager_email or '(не вказано)'}")
+
+    sheet = _get_client().open_by_key(sheet_id)
+    try:
+        ws = sheet.worksheet(sheet_name)
+    except gs.exceptions.WorksheetNotFound:
+        raise frappe.ValidationError(f"Аркуш '{sheet_name}' не знайдено в таблиці {sheet_id}")
+
+    header, body = _read_personal_sheet(ws)
+    # Строга перевірка заголовків (§5.1): імпорт лише у відомий склад колонок.
+    if [str(h).strip() for h in header[: len(PERSONAL_TITLES)]] != PERSONAL_TITLES:
+        raise frappe.ValidationError(
+            f"Заголовки аркуша '{sheet_name}' не збігаються зі складом персональної синхронізації."
+            f" Очікувалось: {PERSONAL_TITLES}. Отримано: {[str(h).strip() for h in header[: len(PERSONAL_TITLES)]]}"
+        )
+    idx = {title: i for i, title in enumerate(PERSONAL_TITLES)}
+
+    if limit:
+        body = body[: int(limit)]
+    report["rows_total"] = len(body)
+
+    # Лише реальні колонки Customer Manager: «resume» і «synced» — не поля БД (§3).
+    row_fields = ["name"] + list(_MANAGER_FIELDS)
+    for r in body:
+        cid = str(r[0] or "").strip() if r else ""
+        if not cid:
+            continue
+        try:
+            _import_row(cid, r, idx, row_fields, manager_email, report, dry_run)
+        except Exception as e:  # noqa: BLE001 — один рядок не валить весь імпорт
+            report["errors"].append({"customer": cid, "error": str(e)[:300]})
+
+    print({k: v for k, v in report.items() if k not in ("errors",)})
+    if report["errors"]:
+        print("ПОМИЛКИ:")
+        for item in report["errors"][:50]:
+            print(item)
+    if dry_run:
+        print("DRY RUN: жодного запису в ERP не зроблено.")
+    return report
+
+
+def _import_row(cid, row, idx, row_fields, manager_email, report, dry_run):
+    """Один рядок таблиці → оновлення Customer Manager + «Резюме» (§4.2, §5.2)."""
+    current = frappe.db.get_value(
+        "Customer Manager", {"parent": cid, "user": manager_email}, row_fields, as_dict=True
+    )
+    if not current:
+        report["not_found"].append(cid)
+        return
+
+    def cell(title):
+        i = idx[title]
+        return str(row[i] or "").strip() if i < len(row) else ""
+
+    updates = {}
+    for field, title in PERSONAL_COLUMNS:
+        if field in _IMPORT_SKIP:
+            continue
+        raw = cell(title)
+        if not raw:
+            continue  # порожнє не очищує існуюче значення (§5.2)
+        cur = current.get(field)
+
+        if field in _IMPORT_DATE_FIELDS:
+            iso = _from_sheet_date(raw)
+            if iso is None:
+                report["skipped_values"].append({"customer": cid, "field": title, "value": raw, "reason": "невалідна дата"})
+                continue
+            new = iso
+        elif field == "ltv":
+            try:
+                new = float(raw.replace(" ", "").replace(",", "."))
+            except ValueError:
+                report["skipped_values"].append({"customer": cid, "field": title, "value": raw, "reason": "не число"})
+                continue
+        elif field == "retention":
+            try:
+                new = int(float(raw.replace(" ", "").replace(",", ".")))
+            except ValueError:
+                report["skipped_values"].append({"customer": cid, "field": title, "value": raw, "reason": "не ціле"})
+                continue
+        else:
+            allowed = _SELECT_SOURCES.get(field)
+            if allowed is not None and raw not in allowed:
+                report["skipped_values"].append({"customer": cid, "field": title, "value": raw, "reason": "немає в довіднику"})
+                continue
+            new = raw
+            # T12: заборонені для прямого застосування значення CJ — не застосовуємо (§4.2 п.16).
+            if field == "customer_journey" and raw in d.CJ_DIRECT_FORBIDDEN and not _same_value(field, cur, new):
+                report["workflow_skipped"].append({"customer": cid, "field": title, "value": raw})
+                continue
+
+        if _same_value(field, cur, new):
+            continue
+        updates[field] = new
+
+    # Причина зняття без CJ=УВ — технічно припустимо (адмін), але помічаємо у звіті (T12).
+    if "removal_reason" in updates:
+        final_cj = str(updates.get("customer_journey", current.get("customer_journey") or ""))
+        if final_cj != d.CJ_WITHDRAWN:
+            report["workflow_notes"].append({"customer": cid, "note": f"removal_reason={updates['removal_reason']} без CJ=УВ (CJ={final_cj or 'порожньо'}) — перевірити на T12"})
+
+    _import_resume(cid, cell("Резюме"), manager_email, report, dry_run)
+
+    if not updates:
+        return
+    report["rows_updated"] += 1
+    report["cells_changed"] += len(updates)
+    if dry_run:
+        return
+    frappe.db.set_value("Customer Manager", current.name, updates, update_modified=True)
+    # Кластер — похідне поле (§3): перерахунок, якщо змінено джерела формули.
+    if any(f in updates for f in ("retention", "last_purchase_date", "abc", "customer_journey", "acquired_date")):
+        refresh_cluster(current.name)
