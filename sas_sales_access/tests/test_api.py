@@ -46,6 +46,11 @@ class TestApiRoleCheck(IntegrationTestCase):
         with self.assertRaises(frappe.PermissionError):
             api.export_sheets("dummy-sheet-id")
 
+    def test_manager_denied_export_ids(self):
+        frappe.set_user(self.mgr)
+        with self.assertRaises(frappe.PermissionError):
+            api.export_ids("dummy-sheet-id")
+
     def test_admin_passes_role_check(self):
         # Адмін проходить перевірку ролі; саму роботу імітуємо моком,
         # щоб не чіпати Google API.
@@ -56,8 +61,12 @@ class TestApiRoleCheck(IntegrationTestCase):
         with patch.object(api, "_export_sheets", return_value={"ok": True}) as m:
             self.assertEqual(api.export_sheets("dummy-sheet-id", dry_run=False), {"ok": True})
             m.assert_called_once_with("dummy-sheet-id", dry_run=False, limit=None, offset=None)
+        with patch.object(api, "_export_ids", return_value={"ok": True}) as m:
+            self.assertEqual(api.export_ids("dummy-sheet-id"), {"ok": True})
+            m.assert_called_once_with("dummy-sheet-id", dry_run=True)
 
     def test_methods_are_whitelisted(self):
         # frappe.whitelist() реєструє функцію в множині frappe.whitelisted.
         self.assertIn(api.import_sheets, frappe.whitelisted)
         self.assertIn(api.export_sheets, frappe.whitelisted)
+        self.assertIn(api.export_ids, frappe.whitelisted)

@@ -31,6 +31,9 @@ class TestCustomerListMenu(IntegrationTestCase):
         # Два підпункти (§2) і клієнтська перевірка ролі (серверна — api.py, T07).
         self.assertIn("Імпорт з Google-таблиць в ERP", js)
         self.assertIn("Експорт з ERP в Google-таблиці", js)
+        # Додаткова функція: експорт лише ID клієнтів (одна колонка «ID»).
+        self.assertIn("Експорт ID клієнтів в Google-таблиці", js)
+        self.assertIn('open_sheets_dialog(listview, "export_ids")', js)
         self.assertIn('frappe.user.has_role("System Manager")', js)
         # Методи, які викликає меню, — ті самі, що перевіряють роль на сервері.
         # TZ-05: UI викликає фонові методи (старт задачі + опитування статусу).

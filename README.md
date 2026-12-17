@@ -116,7 +116,7 @@ bench --site frontend run-tests --app sas_sales_access
 | `customer_assignment.py` | Призначення менеджерів, фільтр списку і доступ до картки |
 | `call_workflow.py` | Воркфлов обдзвону, кластер, черга, права на історію, довідники для форм |
 | `brain_sheets_import.py`, `sheets_export.py`, `name_parser.py` | Обмін з Google-таблицями BRAIN (див. TZ-02) |
-| `api.py` | Whitelisted-методи: синхронні `import_sheets`/`export_sheets` (CLI/тести) і фонові `start_sheets_job`/`get_sheets_job_status`/`run_sheets_job` (TZ-05, черга `long`) |
+| `api.py` | Whitelisted-методи: синхронні `import_sheets`/`export_sheets`/`export_ids` (CLI/тести) і фонові `start_sheets_job`/`get_sheets_job_status`/`run_sheets_job` (TZ-05, черга `long`; режими `import`/`export`/`export_ids`) |
 | `patches.txt`, `patches/v0_1/` | Одноразові міграції даних |
 | `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry`, `SAS Column Settings` + `SAS Column Setting`, `SAS Sheets Sync Job` (стан фонової задачі імпорту/експорту, TZ-05) |
 | `sas_sales_access/report/` | Звіти «Продзвін» і «УВ-черга» |

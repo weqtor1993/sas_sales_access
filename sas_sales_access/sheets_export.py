@@ -60,6 +60,9 @@ CONTACT_COLUMNS = [
 
 BRAIN_CLIENTS_SHEET = "BRAIN-клієнти"
 BRAIN_CONTACTS_SHEET = "BRAIN-контакти"
+# Окремий лист лише з ID клієнтів (одна колонка «ID»); решту даних власник
+# підтягує в Google-таблиці формулами (VLOOKUP/IMPORTRANGE по BRAIN-клієнти).
+BRAIN_IDS_SHEET = "BRAIN-ID"
 
 
 def _get_client():
@@ -424,6 +427,33 @@ def export_sheets(sheet_id, dry_run=True, limit=None, offset=None, customer_ids=
     report["error_count"] = len(report["errors"])
     report["errors"] = report["errors"][:50]
     print({k: v for k, v in report.items() if k != "errors"})
+    return report
+
+
+def export_ids(sheet_id, dry_run=True, sheet_title=BRAIN_IDS_SHEET):
+    """Експорт лише ID клієнтів з ERP в окремий лист Google-таблиці (одна колонка «ID»).
+
+    Лист перезаписується повністю: заголовок «ID» + всі Customer, відсортовані за ID
+    зростаючі. Порівняння зі старим вмістом не потрібне — це лише список ключів,
+    а решту даних у таблиці власник підтягує формулами.
+
+    dry_run=True (за замовчуванням) — звіт без запису в лист.
+    """
+    if isinstance(dry_run, str):
+        dry_run = dry_run.lower() != "false"
+
+    ids = frappe.db.sql("select name from `tabCustomer` order by name", pluck=True)
+    values = [["ID"]] + [[cid] for cid in ids]
+    report = {"rows": len(ids), "sheet": sheet_title, "dry_run": dry_run}
+
+    if dry_run:
+        print(report)
+        print("DRY RUN: лист не змінювався.")
+        return report
+
+    sheet = _get_client().open_by_key(sheet_id)
+    _write_sheet(sheet, sheet_title, values)
+    print(f"Записано {len(ids)} ID у лист «{sheet_title}»")
     return report
 
 

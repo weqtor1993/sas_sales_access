@@ -17,6 +17,7 @@ from datetime import timedelta
 import frappe
 
 from .brain_sheets_import import import_sheets as _import_sheets
+from .sheets_export import export_ids as _export_ids
 from .sheets_export import export_sheets as _export_sheets
 
 
@@ -53,6 +54,19 @@ def export_sheets(sheet_id, dry_run=True, limit=None, offset=None):
     """
     _require_system_manager()
     return _export_sheets(sheet_id, dry_run=dry_run, limit=limit, offset=offset)
+
+
+@frappe.whitelist(methods=["POST"])
+def export_ids(sheet_id, dry_run=True):
+    """Кнопка «Експорт ID клієнтів в Google-таблиці».
+
+    Тонка обгортка над sheets_export.export_ids з перевіркою ролі.
+    Пише лише колонку «ID» в окремий лист (BRAIN-ID за замовчуванням);
+    решту даних у таблиці власник підтягує формулами.
+    dry_run=True (за замовчуванням) — звіт без запису в лист.
+    """
+    _require_system_manager()
+    return _export_ids(sheet_id, dry_run=dry_run)
 
 
 # --- TZ-05: фонова синхронізація (§3.2–§3.3.1) ---
@@ -156,7 +170,7 @@ def start_sheets_job(mode, sheet_id, dry_run=True):
     """
     _require_system_manager()
     mode = (mode or "").strip().lower()
-    if mode not in ("import", "export"):
+    if mode not in ("import", "export", "export_ids"):
         frappe.throw("Невідомий режим задачі: {0}".format(mode))
     sheet_id = (sheet_id or "").strip()
     if not sheet_id:
@@ -226,6 +240,8 @@ def run_sheets_job(job_doc):
         dry_run = bool(job.dry_run)
         if job.mode == "import":
             report = _import_sheets(job.sheet_id, dry_run=dry_run)
+        elif job.mode == "export_ids":
+            report = _export_ids(job.sheet_id, dry_run=dry_run)
         else:
             report = _export_sheets(job.sheet_id, dry_run=dry_run)
 

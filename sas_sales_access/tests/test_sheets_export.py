@@ -7,11 +7,18 @@ Google-таблицю емулює FakeSheet: жодного звернення 
 
 from unittest.mock import patch
 
+import gspread as gs
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from sas_sales_access import sheets_export
-from sas_sales_access.sheets_export import CLIENT_COLUMNS, CONTACT_COLUMNS, export_sheets
+from sas_sales_access.sheets_export import (
+    CLIENT_COLUMNS,
+    CONTACT_COLUMNS,
+    export_ids,
+    export_sheets,
+)
 
 CUSTOMER_NAME = "SAS Test Sheets Export"
 EXTRA_NAME = "SAS Test Sheets Export Extra"
@@ -249,3 +256,86 @@ class TestExportSheets(IntegrationTestCase):
         self.assertTrue(ws.updates)
         self.assertEqual(len(ws.appends), 1)
         self.assertEqual(ws.appends[0]["values"][0][1], EXTRA_CONTACT_ID)
+
+
+class FakeIdsWS:
+    """Лист-заглушка для export_ids: перезапис через _write_sheet (clear/resize/update)."""
+
+    def __init__(self):
+        self.cleared = False
+        self.resized = None
+        self.written = None
+        self.row_count = 0
+
+    def clear(self):
+        self.cleared = True
+
+    def resize(self, rows=None):
+        self.resized = rows
+
+    def update(self, values, range_name=None):
+        self.written = {"values": values, "range": range_name}
+
+
+class FakeIdsSheet:
+    """Таблиця-заглушка: існування листа перевіряє gs.exceptions.WorksheetNotFound."""
+
+    def __init__(self, sheets=None):
+        self.sheets = sheets or {}
+
+    def worksheet(self, title):
+        if title not in self.sheets:
+            raise gs.exceptions.WorksheetNotFound(title)
+        return self.sheets[title]
+
+    def add_worksheet(self, title, rows=None, cols=None):
+        ws = FakeIdsWS()
+        self.sheets[title] = ws
+        return ws
+
+
+class TestExportIds(IntegrationTestCase):
+    """Експорт лише ID клієнтів в окремий лист (одна колонка «ID», повний перезапис)."""
+
+    def setUp(self):
+        self._sheet = FakeIdsSheet()
+        self._orig_get_client = sheets_export._get_client
+        sheets_export._get_client = lambda: self
+
+    def tearDown(self):
+        sheets_export._get_client = self._orig_get_client
+
+    def open_by_key(self, key):
+        return self._sheet
+
+    def test_dry_run_does_not_write(self):
+        report = export_ids("fake-key", dry_run=True)
+        self.assertTrue(report["dry_run"])
+        self.assertEqual(report["sheet"], "BRAIN-ID")
+        # Лист не створений і не змінений.
+        self.assertEqual(self._sheet.sheets, {})
+
+    def test_write_header_and_all_ids_sorted(self):
+        expected = frappe.db.sql("select name from `tabCustomer` order by name", pluck=True)
+        report = export_ids("fake-key", dry_run=False)
+        self.assertFalse(report["dry_run"])
+        self.assertEqual(report["rows"], len(expected))
+        ws = self._sheet.sheets["BRAIN-ID"]
+        values = ws.written["values"]
+        self.assertEqual(values[0], ["ID"])
+        self.assertEqual([r[0] for r in values[1:]], expected)
+        self.assertEqual(len(values), len(expected) + 1)
+
+    def test_overwrites_existing_sheet(self):
+        # Якщо лист уже існує — повний перезапис (clear), а не дописування знизу.
+        old = FakeIdsWS()
+        old.written = {"values": [["ID"], ["старий-id"]], "range": None}
+        self._sheet.sheets["BRAIN-ID"] = old
+        export_ids("fake-key", dry_run=False)
+        self.assertTrue(old.cleared)
+        self.assertEqual(old.written["values"][0], ["ID"])
+
+    def test_custom_sheet_title(self):
+        report = export_ids("fake-key", dry_run=False, sheet_title="Мій ID-лист")
+        self.assertEqual(report["sheet"], "Мій ID-лист")
+        self.assertIn("Мій ID-лист", self._sheet.sheets)
