@@ -337,6 +337,100 @@ def _print_dry_run(report, new_rows):
     print("DRY RUN: лист не змінювався.")
 
 
+def export_personal_ids(manager_email=None, sheet_id=None, sheet_name=None, dry_run=True, limit=None):
+    """Експорт лише ID клієнтів менеджера у той самий персональний лист (TZ-06).
+
+    Копія працюючого `export_personal`: той самий лист і налаштування
+    (`SAS Personal Sync Settings`), той самий відбір клієнтів — призначені менеджеру,
+    за ID зростаючі (рішення A-02; `limit` — перші N). Відмінність одна: експортується
+    лише колонка «ID клієнта» — персональні дані (поля рядка менеджера, резюме, мітка
+    синхронізації) не пишуться, інші колонки листа лишаються недоторканими.
+
+    Новий/порожній лист: пишемо повні заголовки `PERSONAL_TITLES` (щоб строгі перевірки
+    export_personal/import_personal §5.1 лишилися сумісними), далі — ID в колонці A.
+    Лист із заголовками: строга перевірка заголовків, як в export_personal; оновлюється
+    лише колонка A (заголовок + ID), якщо рядків у листі більше, ніж ID — зайві не чіпаємо.
+    dry_run=True (за замовчуванням) — звіт без запису.
+
+    Запуск (dry-run за замовчуванням):
+        bench --site frontend execute sas_sales_access.personal_sync.export_personal_ids \
+            --kwargs "{'manager_email': 'okt1ua.manager@gmail.com', 'dry_run': True}"
+    """
+    if isinstance(dry_run, str):
+        dry_run = dry_run.lower() != "false"
+
+    manager_email = (manager_email or "").strip().lower()
+    config = get_personal_sync_config(manager_email)
+    sheet_id = sheet_id or (config.spreadsheet_id if config else None)
+    sheet_name = sheet_name or (config.sheet_name if config else None)
+    if not manager_email:
+        raise frappe.ValidationError("Вкажіть manager_email (або збережіть налаштування T01).")
+    if not sheet_id or not sheet_name:
+        raise frappe.ValidationError(
+            f"Немає налаштувань персональної синхронізації для {manager_email} "
+            "(SAS Personal Sync Settings) і не передано sheet_id/sheet_name."
+        )
+
+    report = {
+        "manager_email": manager_email,
+        "sheet_id": sheet_id,
+        "sheet_name": sheet_name,
+        "rows_in_sheet": 0,
+        "rows_written": 0,
+        "dry_run": dry_run,
+    }
+
+    # Той самий відбір, що й в export_personal; резюме й персональні поля не рахуємо.
+    ids = [str(r["parent"]).strip() for r in get_manager_customers(manager_email, limit=limit)]
+
+    sheet = _get_client().open_by_key(sheet_id)
+    try:
+        ws = sheet.worksheet(sheet_name)
+    except gs.exceptions.WorksheetNotFound:
+        if dry_run:
+            print(f"DRY RUN: лист «{sheet_name}» не знайдено — буде створено з заголовками.")
+            report["rows_written"] = len(ids)
+            _print_ids_dry_run(report, ids)
+            return report
+        ws = sheet.add_worksheet(title=sheet_name, rows=len(ids) + 10, cols=len(PERSONAL_TITLES))
+
+    header, body = _read_personal_sheet(ws)
+    report["rows_in_sheet"] = len(body)
+
+    if not header:
+        # Порожній лист — повні заголовки (сумісність §5.1), далі лише колонка «ID клієнта».
+        if dry_run:
+            report["rows_written"] = len(ids)
+            _print_ids_dry_run(report, ids)
+            return report
+        ws.update(values=[PERSONAL_TITLES], range_name="A1")
+        if ids:
+            ws.update(values=[[cid] for cid in ids], range_name="A2")
+    else:
+        # Строга перевірка заголовків (§5.1) — як в export_personal.
+        if [str(h).strip() for h in header[: len(PERSONAL_TITLES)]] != PERSONAL_TITLES:
+            raise frappe.ValidationError(
+                f"Заголовки листа «{sheet_name}» не збігаються зі структурою персональної синхронізації: {header}"
+            )
+        if dry_run:
+            report["rows_written"] = len(ids)
+            _print_ids_dry_run(report, ids)
+            return report
+        # Лише колонка A: заголовок «ID клієнта» + ID. Інші колонки не чіпаємо.
+        ws.update(values=[[PERSONAL_TITLES[0]]] + [[cid] for cid in ids], range_name="A1")
+
+    report["rows_written"] = len(ids)
+    print(report)
+    return report
+
+
+def _print_ids_dry_run(report, ids):
+    """Dry-run для export_personal_ids: звіт + перші 10 ID (повний список — у rows_written)."""
+    print({k: v for k, v in report.items() if k != "errors"})
+    print(f"Перші 10 ID: {ids[:10]}")
+    print("DRY RUN: лист не змінювався.")
+
+
 # ---- імпорт персональної таблиці → ERP (Фаза 4, T11) ----
 
 # Колонки-джерела для імпорту (§3): name/resume/cluster/last_contact_date/synced — ні.
