@@ -35,12 +35,6 @@ frappe.listview_settings["Customer"] = {
 						description: __("Записати спільні поля з ERP у Google-таблиці"),
 						onclick: () => open_sheets_dialog(listview, "export"),
 					},
-					{
-						label: __("Експорт ID клієнтів в Google-таблиці"),
-						icon: "upload",
-						description: __("Записати лише ID клієнтів (одна колонка); решту дані підтягуються формулами"),
-						onclick: () => open_sheets_dialog(listview, "export_ids"),
-					},
 				],
 			});
 			return groups;
@@ -54,14 +48,9 @@ frappe.listview_settings["Customer"] = {
 const LAST_URL_KEY = "sas_sheets_last_url";
 const POLL_INTERVAL_MS = 3000;
 
-// Назви діалогів за режимом задачі (import / export / export_ids).
-const MODE_TITLES = {
-	import: __("Імпорт з Google-таблиць в ERP"),
-	export: __("Експорт з ERP в Google-таблиці"),
-	export_ids: __("Експорт ID клієнтів в Google-таблиці"),
-};
-
 function open_sheets_dialog(listview, mode) {
+	const is_import = mode === "import";
+
 	// Кнопка «Записати» доступна лише після успішного dry-run цього відкриття (§3.4).
 	let dry_run_done = false;
 	// Опитування статусу: один активний таймер, захист від накопичення.
@@ -71,7 +60,9 @@ function open_sheets_dialog(listview, mode) {
 	const saved_url = localStorage.getItem(LAST_URL_KEY) || "";
 
 	const d = new frappe.ui.Dialog({
-		title: MODE_TITLES[mode] || __("Синхронізація з Google-таблицею"),
+		title: is_import
+			? __("Імпорт з Google-таблиць в ERP")
+			: __("Експорт з ERP в Google-таблиці"),
 		fields: [
 			{
 				fieldname: "sheet_id",
@@ -191,12 +182,12 @@ function open_sheets_dialog(listview, mode) {
 	function on_done(dialog, job_mode, sheet_id, dry_run, report) {
 		if (dry_run) {
 			dry_run_done = true;
-			render_report(dialog, report, job_mode, false);
+			render_report(dialog, report, job_mode === "import", false);
 			// «Записати» з'являється тільки після dry-run (§4.2 TZ-02).
 			set_secondary_enabled(dialog, true);
 		} else {
 			dry_run_done = false; // після запису новий dry-run обов'язковий
-			render_report(dialog, report, job_mode, true);
+			render_report(dialog, report, job_mode === "import", true);
 		}
 		dialog.enable_primary_action();
 	}
@@ -212,7 +203,7 @@ function open_sheets_dialog(listview, mode) {
 		frappe.confirm(
 			__(
 				"Записати зміни {0}? Це оновить {1}. Dry-run уже виконано.",
-				[mode === "import" ? "дані в ERP" : "дані в Google-таблиці", mode === "import" ? "ERP" : "лист"]
+				[is_import ? "дані в ERP" : "дані в Google-таблиці", is_import ? "ERP" : "лист"]
 			),
 			() => {
 				// Успішний запуск — зберігаємо/очищаємо URL згідно з галочкою (§3.4).
@@ -262,14 +253,14 @@ function show_error(dialog, message) {
 }
 
 // Звіт §4.2 (імпорт) / §5.2 (експорт) — показуємо в діалозі під полем ID.
-function render_report(dialog, report, mode, after_write) {
+function render_report(dialog, report, is_import, after_write) {
 	if (!report) {
 		dialog.set_value("report", `<p class="text-muted">${__("Порожній звіт.")}</p>`);
 		return;
 	}
 	const title = after_write
 		? __("Результат запису")
-		: mode === "import"
+		: is_import
 			? __("Звіт dry-run імпорту")
 			: __("Звіт dry-run експорту");
 	const lines = Object.entries(report)

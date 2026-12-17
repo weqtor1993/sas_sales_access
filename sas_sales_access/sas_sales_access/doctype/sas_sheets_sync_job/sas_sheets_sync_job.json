@@ -21,7 +21,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Режим",
-   "options": "import\nexport\nexport_ids",
+   "options": "import\nexport",
    "reqd": 1
   },
   {
