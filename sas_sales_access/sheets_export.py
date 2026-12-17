@@ -430,21 +430,38 @@ def export_sheets(sheet_id, dry_run=True, limit=None, offset=None, customer_ids=
     return report
 
 
-def export_ids(sheet_id, dry_run=True, sheet_title=BRAIN_IDS_SHEET):
+def export_ids(sheet_id, dry_run=True, sheet_title=BRAIN_IDS_SHEET, manager_email=None):
     """Експорт лише ID клієнтів з ERP в окремий лист Google-таблиці (одна колонка «ID»).
 
-    Лист перезаписується повністю: заголовок «ID» + всі Customer, відсортовані за ID
-    зростаючі. Порівняння зі старим вмістом не потрібне — це лише список ключів,
-    а решту даних у таблиці власник підтягує формулами.
+    Лист перезаписується повністю: заголовок «ID» + відсортовані за ID зростаючі.
+    Порівняння зі старим вмістом не потрібне — це лише список ключів, а решту
+    даних у таблиці власник підтягує формулами.
 
+    manager_email: якщо задано — лише клієнти, призначені цьому менеджеру
+    (рядки `Customer Manager` з user = email; порядок за ID зростаючі, як A-02).
+    Без manager_email — всі Customer.
     dry_run=True (за замовчуванням) — звіт без запису в лист.
     """
     if isinstance(dry_run, str):
         dry_run = dry_run.lower() != "false"
 
-    ids = frappe.db.sql("select name from `tabCustomer` order by name", pluck=True)
+    if manager_email:
+        ids = frappe.get_all(
+            "Customer Manager",
+            filters={"user": manager_email.strip().lower()},
+            fields=["parent"],
+            order_by="parent asc",
+            pluck="parent",
+        )
+    else:
+        ids = frappe.db.sql("select name from `tabCustomer` order by name", pluck=True)
     values = [["ID"]] + [[cid] for cid in ids]
-    report = {"rows": len(ids), "sheet": sheet_title, "dry_run": dry_run}
+    report = {
+        "rows": len(ids),
+        "sheet": sheet_title,
+        "manager_email": (manager_email or "").strip().lower(),
+        "dry_run": dry_run,
+    }
 
     if dry_run:
         print(report)

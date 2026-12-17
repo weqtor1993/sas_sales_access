@@ -339,3 +339,44 @@ class TestExportIds(IntegrationTestCase):
         report = export_ids("fake-key", dry_run=False, sheet_title="Мій ID-лист")
         self.assertEqual(report["sheet"], "Мій ID-лист")
         self.assertIn("Мій ID-лист", self._sheet.sheets)
+
+    def test_manager_filter_only_assigned_customers(self):
+        # manager_email — лише клієнти, призначені менеджеру (рядки Customer Manager).
+        import uuid
+
+        cid = f"SAS Test Ids {uuid.uuid4().hex[:8]}"
+        email = f"sas-test-ids-{uuid.uuid4().hex[:8]}@example.com"
+        # Customer Manager.user — Link на User: створюємо тестового користувача.
+        frappe.get_doc(
+            {
+                "doctype": "User",
+                "email": email,
+                "first_name": "SAS Test Ids",
+                "send_welcome_email": 0,
+            }
+        ).insert(ignore_permissions=True)
+        frappe.get_doc(
+            {
+                "doctype": "Customer",
+                "customer_name": cid,
+                "customer_type": "Individual",
+                "customer_group": "ФО",
+                "territory": "All Territories",
+            }
+        ).insert(ignore_permissions=True)
+        # Customer Manager — дитяча таблиця Customer.managers.
+        doc = frappe.get_doc("Customer", cid)
+        doc.append("managers", {"user": email})
+        doc.save(ignore_permissions=True)
+        try:
+            report = export_ids("fake-key", dry_run=False, manager_email=email)
+            self.assertEqual(report["rows"], 1)
+            self.assertEqual(report["manager_email"], email)
+            values = self._sheet.sheets["BRAIN-ID"].written["values"]
+            self.assertEqual([r[0] for r in values], ["ID", cid])
+        finally:
+            # Без commit(): фікстури прибираються відкатом тестової транзакції
+            # (регресія 2026-12-11 — commit у тестах зачищував би бойову базу).
+            frappe.db.delete("Customer Manager", {"user": email})
+            frappe.delete_doc("Customer", cid, force=True, ignore_permissions=True)
+            frappe.delete_doc("User", email, force=True, ignore_permissions=True)
