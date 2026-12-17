@@ -68,6 +68,45 @@ docker build --build-arg CACHE_BUST=$(Get-Date -UFormat %s) --build-arg=FRAPPE_P
 і виконати `up -d`. Дані сайту лежать у томах `sites` і `db-data`. Бекап:
 `bench --site frontend backup --with-files`. Сайт треба відновлювати з бекапу, а не створювати заново.
 
+## Скрипти персональної синхронізації (TZ-06)
+
+Три скрипти в `personal_sync.py`. Працюють через `bench execute` у контейнері `backend`.
+Налаштування (spreadsheet_id + лист) для менеджера беруться автоматично з DocType
+`SAS Personal Sync Manager` — передавати їх не потрібно. Зараз налаштований лише менеджер 1
+(`okt1ua.manager@gmail.com`, таблиця `1UYw_lB0BLgiHMQJJ7CbfyPCwsTp9RoeP2OxfLGROXL4`,
+лист `база_клієнтів_персонально`).
+
+| # | Скрипт | Сутність |
+|---|---|---|
+| 1 | `export_personal` | Повний експорт ERP → Google-таблицю: усі персональні дані клієнта (поля рядка `Customer Manager`, резюме дзвінків, дати тощо) лише для клієнтів, призначених менеджеру. Оновлює за ID, нові — в кінець. |
+| 2 | `export_personal_ids` | Те саме, але пише лише колонку «ID клієнта» (той самий лист, ту саму колонку A). Призначений для швидкого списку ключів; персональні дані не рахує і не чіпає інші колонки. |
+| 3 | `import_personal` | Імпорт Google-таблиця → ERP: персональні поля рядка `Customer Manager` за «ID клієнта»; порожні комірки існуючі значення не очищують; `cluster`/«Останній контакт» — read-only; «Резюме» парситься в записи `SAS Call Log Entry`. |
+
+Усі три: `dry_run` за замовчуванням (лише звіт у консоль). Для запису — `'dry_run': False`.
+Опціонально `'limit': N` — перші N клієнтів (для тестових прогонів).
+
+```bash
+# Запуск у контейнері (з хоста, PowerShell):
+docker exec frappe_docker-backend-1 bash -c "cd /home/frappe/frappe-bench && bench --site frontend execute sas_sales_access.personal_sync.export_personal --kwargs \"{'manager_email': 'okt1ua.manager@gmail.com', 'dry_run': False}\""
+
+# Інші два — аналогічно, замінити ім'я функції:
+#   sas_sales_access.personal_sync.export_personal_ids
+#   sas_sales_access.personal_sync.import_personal
+```
+
+**Якщо код змінювався:** спершу доставити файл у контейнер (інакше виконується старий код):
+
+```bash
+docker cp "D:\Розробка SAS\crm\sas_sales_access\sas_sales_access\personal_sync.py" frappe_docker-backend-1://home/frappe/frappe-bench/apps/sas_sales_access/sas_sales_access/personal_sync.py
+```
+
+(швидкий шлях; постійний — rebuild образу, принцип «код живе в образі»). На Windows у Git Bash/
+PowerShell для `docker exec` з unix-шляхами всередині краще ставити `export MSYS_NO_PATHCONV=1`.
+
+**Станом на 2026-12-17:** обидва експорти виконано на бойовій таблиці менеджера 1
+(8990 ID у колонці A листа; персональні дані в інших колонках лишились від попереднього
+повного експорту). Окремий лист «BRAIN-ID» скасовано (рішення власника, код відкочено).
+
 ## Модель і видимість
 
 - **Клієнт** (`Customer`) — спільний. Менеджер бачить клієнта, якщо його email є в «Менеджери клієнта»
@@ -116,6 +155,7 @@ bench --site frontend run-tests --app sas_sales_access
 | `customer_assignment.py` | Призначення менеджерів, фільтр списку і доступ до картки |
 | `call_workflow.py` | Воркфлов обдзвону, кластер, черга, права на історію, довідники для форм |
 | `brain_sheets_import.py`, `sheets_export.py`, `name_parser.py` | Обмін з Google-таблицями BRAIN (див. TZ-02) |
+| `personal_sync.py` | Персональна синхронізація менеджерів (TZ-06): `export_personal`, `export_personal_ids`, `import_personal` (див. вище) |
 | `api.py` | Whitelisted-методи: синхронні `import_sheets`/`export_sheets` (CLI/тести) і фонові `start_sheets_job`/`get_sheets_job_status`/`run_sheets_job` (TZ-05, черга `long`) |
 | `patches.txt`, `patches/v0_1/` | Одноразові міграції даних |
 | `sas_sales_access/doctype/` | `Customer Manager` (рядок менеджера), `Customer Sphere`, `Sphere Of Activity`, `SAS Call Log Entry`, `SAS Column Settings` + `SAS Column Setting`, `SAS Sheets Sync Job` (стан фонової задачі імпорту/експорту, TZ-05) |
