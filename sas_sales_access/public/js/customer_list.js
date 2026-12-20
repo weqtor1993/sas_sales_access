@@ -37,6 +37,15 @@ frappe.listview_settings["Customer"] = {
 					},
 				],
 			});
+			groups.push({
+				group: __("Персональна синхронізація"),
+				options: Object.entries(PERSONAL_ACTIONS).map(([mode, action]) => ({
+					label: action.label,
+					icon: action.icon,
+					description: action.description,
+					onclick: () => open_personal_dialog(mode),
+				})),
+			});
 			return groups;
 		};
 
@@ -280,4 +289,202 @@ function render_report(dialog, report, is_import, after_write) {
 		`<h6 style="margin:12px 0 8px">${frappe.utils.escape_html(title)}</h6>` +
 			`<table>${lines.join("")}</table>${note}`
 	);
+}
+
+// --- Персональна синхронізація менеджерів (TZ-06) ---
+
+const MANUAL_TABLE = "__manual__";
+const DEFAULT_PERSONAL_SHEET = "база_клієнтів_персонально";
+
+const PERSONAL_ACTIONS = {
+	personal_export_ids: {
+		label: __("Експорт ID клієнтів менеджера в таблицю"),
+		icon: "upload",
+		description: __("Лише колонка «ID клієнта»"),
+		target: __("Google-таблицю"),
+	},
+	personal_export: {
+		label: __("Експорт персональних даних в таблицю"),
+		icon: "upload",
+		description: __("Усі персональні колонки з ERP"),
+		target: __("Google-таблицю"),
+	},
+	personal_import: {
+		label: __("Імпорт персональних даних з таблиці"),
+		icon: "download",
+		description: __("Персональні колонки з таблиці в ERP"),
+		target: __("ERP"),
+	},
+};
+
+function open_personal_dialog(mode) {
+	frappe.call({
+		method: "sas_sales_access.api.get_personal_sync_tables",
+		callback: (r) => show_personal_dialog(mode, r.message || []),
+	});
+}
+
+function show_personal_dialog(mode, tables) {
+	const action = PERSONAL_ACTIONS[mode];
+	// Параметри успішного dry-run: запис іде тільки з ними. Зміна полів їх скидає.
+	let checked = null;
+	let timer = null;
+	let closed = false;
+	let d = null;
+
+	const set_write_enabled = (enabled) =>
+		d.get_secondary_btn().prop("disabled", !enabled).toggleClass("disabled", !enabled);
+	const reset = () => {
+		checked = null;
+		set_write_enabled(false);
+	};
+	const manual = `eval:doc.table=="${MANUAL_TABLE}"`;
+
+	const params = () => {
+		const values = d.get_values();
+		if (!values) return null;
+		let args;
+		if (values.table === MANUAL_TABLE) {
+			args = {
+				manager_email: values.manager_email,
+				sheet_id: extract_sheet_id(values.sheet_id),
+				sheet_name: values.sheet_name,
+			};
+		} else {
+			const row = tables.find((t) => t.manager_email === values.table);
+			args = row && {
+				manager_email: row.manager_email,
+				sheet_id: row.spreadsheet_id,
+				sheet_name: row.sheet_name,
+			};
+		}
+		if (!args || !args.manager_email || !args.sheet_id || !args.sheet_name) {
+			frappe.msgprint(__("Вкажіть менеджера, ID таблиці та назву листа."));
+			return null;
+		}
+		return args;
+	};
+
+	const finish = (html) => {
+		d.enable_primary_action();
+		d.set_value("report", html);
+	};
+	const fail = (message) =>
+		finish(
+			`<div class="text-danger" style="margin-top:12px;white-space:pre-wrap">${frappe.utils.escape_html(
+				message || __("Помилка виконання задачі.")
+			)}</div>`
+		);
+
+	const poll = (job, args, dry_run) => {
+		if (closed) return;
+		frappe.call({
+			method: "sas_sales_access.api.get_sheets_job_status",
+			args: { job },
+			callback(r) {
+				const { status, report, error_message } = r.message;
+				if (status === "Error") return fail(error_message);
+				if (status !== "Done") {
+					timer = setTimeout(() => poll(job, args, dry_run), POLL_INTERVAL_MS);
+					return;
+				}
+				render_report(d, report, mode === "personal_import", !dry_run);
+				d.enable_primary_action();
+				if (dry_run) {
+					checked = args;
+					set_write_enabled(true);
+				}
+			},
+			error() {
+				timer = setTimeout(() => poll(job, args, dry_run), POLL_INTERVAL_MS);
+			},
+		});
+	};
+
+	const start = (args, dry_run) => {
+		reset();
+		d.disable_primary_action();
+		d.set_value(
+			"report",
+			`<p class="text-muted" style="margin-top:8px">${__(
+				"Виконується у фоні… Вікно можна закрити, задача не зупиниться (список SAS Sheets Sync Job)."
+			)}</p>`
+		);
+		frappe.call({
+			method: "sas_sales_access.api.start_personal_job",
+			args: Object.assign({ mode, dry_run }, args),
+			callback: (r) => poll(r.message.job, args, dry_run),
+			error: () => fail(__("Помилка запуску задачі.")),
+		});
+	};
+
+	d = new frappe.ui.Dialog({
+		title: action.label,
+		fields: [
+			{
+				fieldname: "table",
+				fieldtype: "Select",
+				label: __("Таблиця менеджера"),
+				reqd: 1,
+				options: tables
+					.map((t) => ({
+						label: `${t.manager_email} — ${t.spreadsheet_id}`,
+						value: t.manager_email,
+					}))
+					.concat([{ label: __("Ввести ID таблиці вручну"), value: MANUAL_TABLE }]),
+				default: tables.length ? tables[0].manager_email : MANUAL_TABLE,
+				onchange: () => d && reset(),
+			},
+			{
+				fieldname: "manager_email",
+				fieldtype: "Link",
+				options: "User",
+				label: __("Менеджер"),
+				depends_on: manual,
+				mandatory_depends_on: manual,
+				onchange: () => d && reset(),
+			},
+			{
+				fieldname: "sheet_id",
+				fieldtype: "Data",
+				label: __("ID або URL Google-таблиці"),
+				depends_on: manual,
+				mandatory_depends_on: manual,
+				onchange: () => d && reset(),
+			},
+			{
+				fieldname: "sheet_name",
+				fieldtype: "Data",
+				label: __("Назва листа"),
+				default: DEFAULT_PERSONAL_SHEET,
+				depends_on: manual,
+				mandatory_depends_on: manual,
+				onchange: () => d && reset(),
+			},
+			{ fieldname: "report", fieldtype: "HTML" },
+		],
+		primary_action_label: __("Dry-run (без запису)"),
+		primary_action() {
+			const args = params();
+			if (args) start(args, true);
+		},
+		secondary_action_label: __("Записати (після dry-run)"),
+		secondary_action() {
+			const args = checked;
+			if (!args) return;
+			frappe.confirm(
+				__("Записати зміни в {0} для менеджера {1}?", [action.target, args.manager_email]),
+				() => start(args, false)
+			);
+		},
+	});
+
+	const original_onhide = d.onhide;
+	d.onhide = () => {
+		closed = true;
+		clearTimeout(timer);
+		if (typeof original_onhide === "function") original_onhide();
+	};
+	d.show();
+	set_write_enabled(false);
 }

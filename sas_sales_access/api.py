@@ -16,6 +16,7 @@ from datetime import timedelta
 
 import frappe
 
+from . import personal_sync
 from .brain_sheets_import import import_sheets as _import_sheets
 from .sheets_export import export_sheets as _export_sheets
 
@@ -207,6 +208,86 @@ def get_sheets_job_status(job):
     }
 
 
+# --- Персональна синхронізація менеджерів (TZ-06): кнопки списку клієнтів ---
+
+PERSONAL_MODES = {
+    "personal_export_ids": "export_personal_ids",
+    "personal_export": "export_personal",
+    "personal_import": "import_personal",
+}
+# Імпорт великої таблиці не вкладається в типовий тайм-аут черги long (25 хв).
+PERSONAL_JOB_TIMEOUT = 3 * 60 * 60
+REPORT_SAMPLE = 20
+
+
+def _summarize(report):
+    """Довгі списки звіту (тисячі пропусків) — кількість і кілька прикладів."""
+    return {
+        key: {"кількість": len(value), "приклади": value[:REPORT_SAMPLE]}
+        if isinstance(value, list) and len(value) > REPORT_SAMPLE
+        else value
+        for key, value in report.items()
+    }
+
+
+@frappe.whitelist()
+def get_personal_sync_tables():
+    """Налаштовані таблиці менеджерів — для випадаючого списку."""
+    _require_system_manager()
+    return frappe.get_all(
+        "SAS Personal Sync Manager",
+        fields=["manager_email", "spreadsheet_id", "sheet_name"],
+        order_by="idx asc",
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+def start_personal_job(mode, manager_email, sheet_id, sheet_name, dry_run=True):
+    """Фонова задача персональної синхронізації для одного менеджера. Повертає {"job": name}."""
+    _require_system_manager()
+    if mode not in PERSONAL_MODES:
+        frappe.throw("Невідомий режим задачі: {0}".format(mode))
+    manager_email = (manager_email or "").strip().lower()
+    sheet_id = (sheet_id or "").strip()
+    sheet_name = (sheet_name or "").strip()
+    if not manager_email or not sheet_id or not sheet_name:
+        frappe.throw("Вкажіть менеджера, ID таблиці та назву листа.")
+    owner = frappe.db.get_value("SAS Personal Sync Manager", {"spreadsheet_id": sheet_id}, "manager_email")
+    if owner and owner != manager_email:
+        frappe.throw("Ця таблиця належить менеджеру {0}.".format(owner))
+    if isinstance(dry_run, str):
+        dry_run = dry_run.lower() != "false"
+
+    # Різні менеджери не заважають один одному; імпорт/експорт BRAIN блокує всіх.
+    _release_stale_jobs()
+    for active in frappe.get_all(
+        JOB_DOCTYPE, filters={"status": ["in", ["Queued", "Running"]]}, fields=["mode", "manager_email"]
+    ):
+        if active.mode not in PERSONAL_MODES or active.manager_email == manager_email:
+            frappe.throw("Синхронізація вже виконується, зачекайте завершення.")
+
+    job = frappe.get_doc(
+        {
+            "doctype": JOB_DOCTYPE,
+            "mode": mode,
+            "manager_email": manager_email,
+            "sheet_id": sheet_id,
+            "sheet_name": sheet_name,
+            "dry_run": 1 if dry_run else 0,
+            "status": "Queued",
+        }
+    )
+    job.insert(ignore_permissions=True)
+    frappe.db.commit()
+    frappe.enqueue(
+        "sas_sales_access.api.run_sheets_job",
+        queue="long",
+        timeout=PERSONAL_JOB_TIMEOUT,
+        job_doc=job.name,
+    )
+    return {"job": job.name}
+
+
 def run_sheets_job(job_doc):
     """Фонова функція задачі (§3.3): виконує імпорту/експорту і записує результат.
 
@@ -224,7 +305,16 @@ def run_sheets_job(job_doc):
         frappe.db.commit()
 
         dry_run = bool(job.dry_run)
-        if job.mode == "import":
+        if job.mode in PERSONAL_MODES:
+            report = _summarize(
+                getattr(personal_sync, PERSONAL_MODES[job.mode])(
+                    manager_email=job.manager_email,
+                    sheet_id=job.sheet_id,
+                    sheet_name=job.sheet_name,
+                    dry_run=dry_run,
+                )
+            )
+        elif job.mode == "import":
             report = _import_sheets(job.sheet_id, dry_run=dry_run)
         else:
             report = _export_sheets(job.sheet_id, dry_run=dry_run)

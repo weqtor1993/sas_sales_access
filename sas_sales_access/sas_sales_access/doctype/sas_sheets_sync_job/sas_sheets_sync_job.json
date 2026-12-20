@@ -6,7 +6,9 @@
  "engine": "InnoDB",
  "field_order": [
   "mode",
+  "manager_email",
   "sheet_id",
+  "sheet_name",
   "dry_run",
   "status",
   "report",
@@ -21,8 +23,19 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Режим",
-   "options": "import\nexport",
+   "options": "import\nexport\npersonal_export_ids\npersonal_export\npersonal_import",
    "reqd": 1
+  },
+  {
+   "fieldname": "manager_email",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Менеджер"
+  },
+  {
+   "fieldname": "sheet_name",
+   "fieldtype": "Data",
+   "label": "Назва листа"
   },
   {
    "fieldname": "sheet_id",
@@ -71,7 +84,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-11 12:00:00",
+ "modified": "2026-12-20 20:00:00",
  "modified_by": "Administrator",
  "module": "SAS Sales Access",
  "name": "SAS Sheets Sync Job",
