@@ -40,6 +40,7 @@
         --kwargs "{'manager_email': 'okt1ua.manager@gmail.com', 'dry_run': True}"
 """
 
+import time
 from datetime import datetime as _datetime, time as _time
 
 import frappe
@@ -77,6 +78,9 @@ PERSONAL_COLUMNS = [
 PERSONAL_TITLES = [t for _, t in PERSONAL_COLUMNS]
 
 # Межі комірки «Резюме» (§4.3): ліміт Google Sheets — 50 000 символів, беремо запас.
+# Прогрес імпорту в лог кожні N рядків таблиці (видно до завершення задачі).
+PROGRESS_EVERY = 250
+
 RESUME_MAX_ENTRIES = 200
 RESUME_MAX_CHARS = 40_000
 
@@ -515,17 +519,19 @@ def _import_resume(cid, cell, manager_email, report, dry_run, today=None):
         fields=["name", "entry_date", "text", "sheet_order", "sort_date"],
         order_by="creation asc",
     )
-    pool = list(existing)
+    # Зіставлення за ключем через словник (раніше — повний перебір pool для кожного рядка).
+    by_key = {}
+    for e in existing:
+        by_key.setdefault(_entry_key(e.entry_date, e.text), []).append(e)
     plan = []
     for rec in records:
-        match = next((e for e in pool if _entry_key(e.entry_date, e.text) == _entry_key(rec.entry_date, rec.text)), None)
-        if match:
-            pool.remove(match)
-            plan.append(("match", match, rec))
+        bucket = by_key.get(_entry_key(rec.entry_date, rec.text))
+        if bucket:
+            plan.append(("match", bucket.pop(0), rec))  # найстаріший наявний запис першим
         else:
             plan.append(("create", None, rec))
     # Імпортовані (sheet_order > 0), яких більше немає в комірці. Ручні записи мають 0.
-    stale = [e for e in pool if (e.sheet_order or 0) > 0]
+    stale = [e for bucket in by_key.values() for e in bucket if (e.sheet_order or 0) > 0]
 
     for action, match, rec in plan:
         if action == "match":
@@ -627,7 +633,10 @@ def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=
 
     # Лише реальні колонки Customer Manager: «resume» і «synced» — не поля БД (§3).
     row_fields = ["name"] + list(_MANAGER_FIELDS)
-    for r in body:
+    total = len(body)
+    started = time.time()
+    print(f"[personal_import] старт: {manager_email}, рядків={total}, dry_run={dry_run}", flush=True)
+    for i, r in enumerate(body, 1):
         cid = str(r[0] or "").strip() if r else ""
         if not cid:
             continue
@@ -635,8 +644,17 @@ def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=
             _import_row(cid, r, idx, row_fields, manager_email, report, dry_run)
         except Exception as e:  # noqa: BLE001 — один рядок не валить весь імпорт
             report["errors"].append({"customer": cid, "error": str(e)[:300]})
+        if i % PROGRESS_EVERY == 0 or i == total:
+            # Прогрес у лог (flush — щоб було видно до завершення задачі).
+            print(
+                f"[personal_import] {i}/{total} за {time.time() - started:.0f} с: "
+                f"оновлено={report['rows_updated']}, створено записів={report['resume']['created']}, "
+                f"перезаписано={report['resume']['archived']}, помилок={len(report['errors'])}",
+                flush=True,
+            )
+    report["seconds"] = round(time.time() - started, 1)
 
-    print({k: v for k, v in report.items() if k not in ("errors",)})
+    print({k: v for k, v in report.items() if k not in ("errors",)}, flush=True)
     if report["errors"]:
         print("ПОМИЛКИ:")
         for item in report["errors"][:50]:
