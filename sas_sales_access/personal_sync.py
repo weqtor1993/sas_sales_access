@@ -498,7 +498,26 @@ def _archive_and_delete_entry(name, manager_email):
     frappe.delete_doc(LOG_DOCTYPE, name, ignore_permissions=True)
 
 
-def _import_resume(cid, cell, manager_email, report, dry_run, today=None):
+_ENTRY_FIELDS = ["name", "customer", "entry_date", "text", "sheet_order", "sort_date"]
+
+
+def _existing_entries(manager_email, cid=None):
+    """Записи історії менеджера (або одного клієнта), найстаріші першими."""
+    filters = {"manager": manager_email}
+    if cid:
+        filters["customer"] = cid
+    return frappe.get_all("SAS Call Log Entry", filters=filters, fields=_ENTRY_FIELDS, order_by="creation asc")
+
+
+def _preload_entries(manager_email):
+    """Усі записи менеджера одним запитом: {ID клієнта: [записи]} — замість запиту на кожен рядок."""
+    by_customer = {}
+    for entry in _existing_entries(manager_email):
+        by_customer.setdefault(str(entry.customer), []).append(entry)
+    return by_customer
+
+
+def _import_resume(cid, cell, manager_email, report, dry_run, today=None, existing=None):
     """Комірка «Резюме» → записи SAS Call Log Entry (§4.3, перезапис — рішення 2026-12-18).
 
     Порядок і дати — з resume_parser. Рядок комірки зіставляється з наявним записом
@@ -513,12 +532,8 @@ def _import_resume(cid, cell, manager_email, report, dry_run, today=None):
     for key, value in parse_stats.items():
         stats[key] = stats.get(key, 0) + value
 
-    existing = frappe.get_all(
-        "SAS Call Log Entry",
-        filters={"customer": cid, "manager": manager_email},
-        fields=["name", "entry_date", "text", "sheet_order", "sort_date"],
-        order_by="creation asc",
-    )
+    if existing is None:
+        existing = _existing_entries(manager_email, cid)
     # Зіставлення за ключем через словник (раніше — повний перебір pool для кожного рядка).
     by_key = {}
     for e in existing:
@@ -636,12 +651,17 @@ def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=
     total = len(body)
     started = time.time()
     print(f"[personal_import] старт: {manager_email}, рядків={total}, dry_run={dry_run}", flush=True)
+    preloaded = _preload_entries(manager_email)
+    seen = set()
     for i, r in enumerate(body, 1):
         cid = str(r[0] or "").strip() if r else ""
         if not cid:
             continue
+        # Повторний рядок того самого клієнта читає БД наново: попередній рядок уже міг створити записи.
+        existing = None if cid in seen else preloaded.pop(cid, [])
+        seen.add(cid)
         try:
-            _import_row(cid, r, idx, row_fields, manager_email, report, dry_run)
+            _import_row(cid, r, idx, row_fields, manager_email, report, dry_run, existing)
         except Exception as e:  # noqa: BLE001 — один рядок не валить весь імпорт
             report["errors"].append({"customer": cid, "error": str(e)[:300]})
         if i % PROGRESS_EVERY == 0 or i == total:
@@ -664,7 +684,7 @@ def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=
     return report
 
 
-def _import_row(cid, row, idx, row_fields, manager_email, report, dry_run):
+def _import_row(cid, row, idx, row_fields, manager_email, report, dry_run, existing=None):
     """Один рядок таблиці → оновлення Customer Manager + «Резюме» (§4.2, §5.2)."""
     current = frappe.db.get_value(
         "Customer Manager", {"parent": cid, "user": manager_email}, row_fields, as_dict=True
@@ -727,7 +747,7 @@ def _import_row(cid, row, idx, row_fields, manager_email, report, dry_run):
         if final_cj != "УВ":
             report["workflow_notes"].append({"customer": cid, "note": f"removal_reason={updates['removal_reason']} без CJ=УВ (CJ={final_cj or 'порожньо'}) — перевірити на T12"})
 
-    _import_resume(cid, cell("Резюме"), manager_email, report, dry_run)
+    _import_resume(cid, cell("Резюме"), manager_email, report, dry_run, existing=existing)
 
     if not updates:
         return
