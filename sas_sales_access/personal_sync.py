@@ -404,12 +404,25 @@ def export_personal_ids(manager_email=None, sheet_id=None, sheet_name=None, dry_
             raise frappe.ValidationError(
                 f"Заголовки листа «{sheet_name}» не збігаються зі структурою персональної синхронізації: {header}"
             )
+        if any(any(str(c or "").strip() for c in r[1:]) for r in body):
+            # У рядках є дані: перезапис колонки A зсунув би ID відносно них. Наявні рядки
+            # не рухаємо, нові ID дописуємо в кінець (як export_personal).
+            values = ws.get_all_values()
+            present = {str(r[0]).strip() for r in values[1:] if r}
+            ids = [cid for cid in ids if cid not in present]
+            start = len(values) + 1
+        else:
+            start = 2
         if dry_run:
             report["rows_written"] = len(ids)
             _print_ids_dry_run(report, ids)
             return report
-        # Лише колонка A: заголовок «ID клієнта» + ID. Інші колонки не чіпаємо.
-        ws.update(values=[[PERSONAL_TITLES[0]]] + [[cid] for cid in ids], range_name="A1")
+        # Лише колонка A. Інші колонки не чіпаємо.
+        if ids:
+            last = start + len(ids) - 1
+            if last > ws.row_count:
+                ws.add_rows(last - ws.row_count)
+            ws.update(values=[[cid] for cid in ids], range_name=f"A{start}")
 
     report["rows_written"] = len(ids)
     print(report)
