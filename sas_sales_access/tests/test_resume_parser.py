@@ -118,7 +118,7 @@ class TestYearInference(unittest.TestCase):
 class TestOrderAndSort(unittest.TestCase):
     def test_sheet_order_is_position(self):
         records, _ = rp.parse_resume_cell("16.11 a\nнб\n15.10 b", TODAY)
-        self.assertEqual([r.sheet_order for r in records], [0, 1, 2])
+        self.assertEqual([r.sheet_order for r in records], [1, 2, 3])
 
     def test_undated_sorts_with_neighbour_above(self):
         records, _ = rp.parse_resume_cell("16.11 a\nнб\n15.10 b", TODAY)

@@ -234,7 +234,7 @@ class TestImportPersonal(IntegrationTestCase):
         self.assertEqual(report["resume"]["matched"], 1)
         self.assertEqual(report["resume"]["created"], 0)
         self.assertEqual(report["resume"]["archived"], 0)
-        self.assertEqual(frappe.db.get_value("SAS Call Log Entry", {"text": "ручний"}, "sheet_order"), 0)
+        self.assertEqual(frappe.db.get_value("SAS Call Log Entry", {"text": "ручний"}, "sheet_order"), 1)
         self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
 
     def test_history_order_follows_sheet(self):

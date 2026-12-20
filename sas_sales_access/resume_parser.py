@@ -27,7 +27,7 @@ _YEAR2 = re.compile(r"^(\d{2})(?!\d)")
 
 @dataclass
 class ResumeRecord:
-    sheet_order: int  # позиція рядка в комірці (0 = верх)
+    sheet_order: int  # позиція рядка в комірці, від 1 (1 = верх); 0 = ручний запис (не з комірки)
     entry_date: date | None
     text: str
     sort_date: date | None  # для сортування; для рядків без дати — дата сусіда
@@ -205,7 +205,7 @@ def parse_resume_cell(cell, today=None):
             sort_date = above or below
         records.append(
             ResumeRecord(
-                sheet_order=i,
+                sheet_order=i + 1,  # 0 у БД — ручний запис (Frappe ставить 0 за замовчуванням для Int)
                 entry_date=entry_date,
                 text=text,
                 sort_date=sort_date,

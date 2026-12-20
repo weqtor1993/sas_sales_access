@@ -524,7 +524,8 @@ def _import_resume(cid, cell, manager_email, report, dry_run, today=None):
             plan.append(("match", match, rec))
         else:
             plan.append(("create", None, rec))
-    stale = [e for e in pool if e.sheet_order is not None]  # імпортовані, яких більше немає в комірці
+    # Імпортовані (sheet_order > 0), яких більше немає в комірці. Ручні записи мають 0.
+    stale = [e for e in pool if (e.sheet_order or 0) > 0]
 
     for action, match, rec in plan:
         if action == "match":
