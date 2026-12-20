@@ -23,18 +23,14 @@
 - порожні комірки НЕ очищують існуючі значення (§5.2 аналог §5.3 ТЗ-02);
 - `cluster` і `last_contact_date` — read-only, не імпортуються (§3, §5.2);
 - дати приймаються як дд.мм.рррр і дд.мм.рр (два останні розряди року → 20xx);
-- «Резюме» (§4.3 + рішення власника 2026-12-17): кожен рядок — окремий запис
-  `SAS Call Log Entry`; цільовий формат рядка «дд.мм.рррр - текст» (розділювач
-  " - "), але парсер приймає й пробіл, і тире/дефіс/крапку, і приклеєний текст;
-  дата дд.мм.рр → 20рр; рядок без дати зовсім → `entry_date` порожня + заглушка
-  «невідомо — " перед текстом (рішення власника); рядок із датою без року
-  (дд.мм) → `entry_date` порожня, текст цілком (рік не вигадуємо);
-  рядок-помітка обрізки експорту («…і ще N старих записів») — пропускається;
+- «Резюме» (§4.3, рішення 2026-12-18): розбір — `resume_parser.parse_resume_cell`
+  (рік без року виводиться з послідовності, опечатки років виправляються, порядок
+  комірки зберігається в `sheet_order`, сортування — `sort_date`); імпорт перезаписує
+  записи, створені з комірки (архів перед видаленням), ручні записи не чіпає;
+  рядки без дати зберігаються текстом як написано;
 - заборонені для прямого застосування значення CJ (УВ/0/недоступний/закрилися/
   міський/війна/розсилка) при імпорті НЕ застосовуються напряму — у звіт
   `workflow_skipped` (рішення T12, узгодити з воркфлоу зняття);
-- дедуплікація історії: запис із тим же `entry_date` і тим самим текстом
-  (нормалізація пробілів) уже існує — не створюється (§4.3);
 - dry-run за замовчуванням.
 
 Запуск (dry-run за замовчуванням):
@@ -44,8 +40,7 @@
         --kwargs "{'manager_email': 'okt1ua.manager@gmail.com', 'dry_run': True}"
 """
 
-import re
-from datetime import date as _date, datetime as _datetime, time as _time
+from datetime import datetime as _datetime, time as _time
 
 import frappe
 import gspread as gs
@@ -53,6 +48,7 @@ import gspread as gs
 from . import dictionaries as d
 from .call_workflow import refresh_cluster
 from .install import AD_CHANNEL_VALUES
+from .resume_parser import format_resume_line, parse_resume_cell
 from .sheets_export import _get_client, _to_sheet_date, sync_stamp
 
 # Колонки персонального листа менеджера: (поле/ключ джерела, заголовок у листі).
@@ -84,9 +80,12 @@ PERSONAL_TITLES = [t for _, t in PERSONAL_COLUMNS]
 RESUME_MAX_ENTRIES = 200
 RESUME_MAX_CHARS = 40_000
 
-# Заглушка для записів резюме без дати (рішення власника 2026-12-17): entry_date
-# лишається порожньою (поле Date не приймає текст), а в текст додається префікс.
-RESUME_NO_DATE_MARKER = "невідомо"
+LOG_DOCTYPE = "SAS Call Log Entry"
+ARCHIVE_DOCTYPE = "SAS Call Log Archive"
+
+# Порядок записів «Резюме» (рішення 2026-12-18): сортування за датою для сортування,
+# далі за позицією в комірці, далі за датою розмови.
+RESUME_ORDER = "sort_date desc, sheet_order asc, entry_date desc, creation desc"
 
 
 def get_personal_sync_config(manager_email):
@@ -138,28 +137,17 @@ def resume_text(customer, manager_email):
     entries = frappe.get_all(
         "SAS Call Log Entry",
         filters={"customer": customer, "manager": manager_email.strip().lower()},
-        fields=["entry_date", "created_at", "text"],
-        # Найновіші зверху за датою розмови (entry_date); без дат — в кінці.
-        order_by="entry_date desc, created_at desc",
+        fields=["entry_date", "text"],
+        order_by=RESUME_ORDER,
     )
     entries = [e for e in entries if (e.get("text") or "").strip()]
     lines = []
     total = len(entries)
     chars = 0
     for e in entries:
-        # Дата береться ТІЛЬКИ з entry_date: created_at імпортованого запису — це час
-        # імпорту, а не розмови (рішення власника 2026-12-17).
-        try:
-            stamp = _to_sheet_date(e.get("entry_date")) if e.get("entry_date") else ""
-        except Exception:
-            stamp = ""
-        text = " ".join((e.get("text") or "").split())
-        if not stamp and not text.lower().startswith(RESUME_NO_DATE_MARKER):
-            # Запис без дати → у комірку йде з заглушкою (§4.3, рішення 2026-12-17).
-            line = f"{RESUME_NO_DATE_MARKER} - {text}"
-        else:
-            # Цільовий роздільник « - » (рішення власника 2026-12-17).
-            line = f"{stamp} - {text}" if stamp else text
+        # Дата — лише entry_date (created_at імпорту не є датою розмови, рішення 2026-12-17).
+        # Рядок без дати — текст як є (рішення 2026-12-18), без заглушки.
+        line = format_resume_line(e.get("entry_date"), e.get("text"))
         if len(lines) >= RESUME_MAX_ENTRIES or chars + len(line) + 1 > RESUME_MAX_CHARS:
             break
         lines.append(line)
@@ -448,11 +436,6 @@ _SELECT_SOURCES = {
     "removal_reason": d.REMOVAL_REASONS,
 }
 
-# Дата на початку рядка «Резюме»: дд.мм[.рррр|.рр], далі будь-які розділювачі.
-_RESUME_DATE_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?")
-_RESUME_SEPARATOR_RE = re.compile(r"^[\s\-–—.:,]+")
-
-
 def _from_sheet_date(value):
     """Дата з таблиці → ISO YYYY-MM-DD або None (порожньо/невалідною).
 
@@ -470,35 +453,6 @@ def _from_sheet_date(value):
     return None
 
 
-def _parse_resume_line(line):
-    """Рядок «Резюме» → (entry_date ISO або None, text) або None для порожнього.
-
-    Правила (§4.3 ТЗ-06 + дані власника 2026-12-16):
-    - «дд.мм.рррр текст» / «дд.мм.рррртоділ» — дата в entry_date, text — решток;
-    - «дд.мм текст» (без року) — рік НЕ вигадуємо: entry_date=None, весь рядок
-      лишається текстом (дата збережена в ньому);
-    - «невідомо — текст», рядки без дати — entry_date=None, текст цілком;
-    - невалідна дата (32.13 тощо) — як без дати.
-    """
-    stripped = str(line or "").strip()
-    if not stripped:
-        return None
-    m = _RESUME_DATE_RE.match(stripped)
-    if not m:
-        return None, stripped
-    day, month = int(m.group(1)), int(m.group(2))
-    year_raw = m.group(3)
-    rest = _RESUME_SEPARATOR_RE.sub("", stripped[m.end():])
-    if not year_raw:
-        return None, stripped  # без року — цілий рядок текстом
-    year = int(year_raw) if len(year_raw) == 4 else (2000 + int(year_raw) if int(year_raw) < 69 else 1900 + int(year_raw))
-    try:
-        entry_date = _date(year, month, day).isoformat()
-    except ValueError:
-        return None, stripped  # невалідна дата — цілий рядок текстом
-    return entry_date, rest
-
-
 def _same_value(field, current, new):
     """Порівняння з поточним значенням (дати/числа — за типом)."""
     if field in ("ltv", "retention"):
@@ -513,62 +467,101 @@ def _same_value(field, current, new):
     return str(current) == str(new)
 
 
-def _import_resume(cid, cell, manager_email, report, dry_run):
-    """Комірка «Резюме» → нові записи SAS Call Log Entry (§4.3)."""
+def _norm_text(text):
+    return " ".join(str(text or "").split())
+
+
+def _entry_key(entry_date, text):
+    """Ключ зіставлення запису: (дата ISO або None, текст з нормалізованим whitespace)."""
+    return (str(entry_date)[:10] if entry_date else None, _norm_text(text))
+
+
+def _archive_and_delete_entry(name, manager_email):
+    """Запис імпорту, якого більше немає в комірці: архів → видалення (перезапис, рішення 2026-12-18)."""
+    entry = frappe.get_doc(LOG_DOCTYPE, name)
+    frappe.get_doc(
+        {
+            "doctype": ARCHIVE_DOCTYPE,
+            "customer": entry.customer,
+            "manager": entry.manager,
+            "entry_date": entry.entry_date,
+            "result": entry.result,
+            "text": entry.text,
+            "author": entry.author,
+            "created_at": entry.created_at or entry.creation,
+        }
+    ).insert(ignore_permissions=True)
+    frappe.delete_doc(LOG_DOCTYPE, name, ignore_permissions=True)
+
+
+def _import_resume(cid, cell, manager_email, report, dry_run, today=None):
+    """Комірка «Резюме» → записи SAS Call Log Entry (§4.3, перезапис — рішення 2026-12-18).
+
+    Порядок і дати — з resume_parser. Рядок комірки зіставляється з наявним записом
+    за датою і текстом: знайдений — оновлюється позиція/sort_date; ні — створюється.
+    Записи імпорту (з sheet_order), яких немає в комірці, — архівуються і видаляються.
+    Ручні записи (без sheet_order) не видаляються. Порожня комірка нічого не змінює.
+    """
     stats = report["resume"]
     if not cell or not str(cell).strip():
         return
+    records, parse_stats = parse_resume_cell(cell, today)
+    for key, value in parse_stats.items():
+        stats[key] = stats.get(key, 0) + value
+
     existing = frappe.get_all(
         "SAS Call Log Entry",
         filters={"customer": cid, "manager": manager_email},
-        fields=["entry_date", "text"],
+        fields=["name", "entry_date", "text", "sheet_order", "sort_date"],
+        order_by="creation asc",
     )
-    existing_keys = {(str(e.entry_date or "")[:10], " ".join((e.text or "").split())) for e in existing}
-    new_entries = []
-    for line in str(cell).split("\n"):
-        stripped_line = line.strip()
-        if stripped_line.startswith("…"):
-            # Помітка обрізки експорту («…і ще N старих записів (див. ERP)») — не запис.
-            stats["truncation_skipped"] += 1
-            continue
-        parsed = _parse_resume_line(line)
-        if not parsed:
-            continue
-        stats["lines"] += 1
-        entry_date, text = parsed
-        if not text.strip():
-            stats["empty_text"] += 1
-            continue
-        if (
-            entry_date is None
-            and not _RESUME_DATE_RE.match(text)  # дд.мм без року — дата в тексті є
-            and not text.lower().startswith(RESUME_NO_DATE_MARKER)
-        ):
-            # Рядок зовсім без дати → заглушка «невідомо» (рішення власника 2026-12-17).
-            text = f"{RESUME_NO_DATE_MARKER} — {text}"
-        key = (entry_date or "", " ".join(text.split()))
-        if key in existing_keys:
-            stats["existing"] += 1
-            continue
-        new_entries.append({"entry_date": entry_date, "text": text})
-    stats["no_date"] += sum(1 for e in new_entries if not e["entry_date"])
-    stats["created"] += len(new_entries)
-    if dry_run or not new_entries:
+    pool = list(existing)
+    plan = []
+    for rec in records:
+        match = next((e for e in pool if _entry_key(e.entry_date, e.text) == _entry_key(rec.entry_date, rec.text)), None)
+        if match:
+            pool.remove(match)
+            plan.append(("match", match, rec))
+        else:
+            plan.append(("create", None, rec))
+    stale = [e for e in pool if e.sheet_order is not None]  # імпортовані, яких більше немає в комірці
+
+    for action, match, rec in plan:
+        if action == "match":
+            stats["matched"] += 1
+            if match.sheet_order != rec.sheet_order or str(match.sort_date or "")[:10] != str(rec.sort_date or ""):
+                stats["order_updated"] += 1
+        else:
+            stats["created"] += 1
+    stats["archived"] += len(stale)
+    if dry_run:
         return
-    for e in new_entries:
+
+    for e in stale:
+        _archive_and_delete_entry(e.name, manager_email)
+    for action, match, rec in plan:
+        if action == "match":
+            if match.sheet_order != rec.sheet_order or str(match.sort_date or "")[:10] != str(rec.sort_date or ""):
+                frappe.db.set_value(
+                    LOG_DOCTYPE, match.name, {"sheet_order": rec.sheet_order, "sort_date": rec.sort_date},
+                    update_modified=False,
+                )
+            continue
         created_at = None
-        if e["entry_date"]:
-            # created_at від дати запису — щоб повторний експорт (§4.3) сортував історію хронологічно.
-            created_at = _datetime.combine(_date.fromisoformat(e["entry_date"]), _time(12, 0))
+        if rec.entry_date:
+            # created_at від дати запису — щоб старіші дати не виглядали новими (створення ≠ розмова).
+            created_at = _datetime.combine(rec.entry_date, _time(12, 0))
         frappe.get_doc(
             {
-                "doctype": "SAS Call Log Entry",
+                "doctype": LOG_DOCTYPE,
                 "customer": cid,
                 "manager": manager_email,
                 "author": manager_email,
-                "entry_date": e["entry_date"] or None,
+                "entry_date": rec.entry_date,
                 "result": d.RESULT_OTHER,
-                "text": e["text"],
+                "text": rec.text,
+                "sheet_order": rec.sheet_order,
+                "sort_date": rec.sort_date,
                 "created_at": created_at,
             }
         ).insert(ignore_permissions=True)
@@ -599,7 +592,11 @@ def import_personal(manager_email=None, sheet_id=None, sheet_name=None, dry_run=
         "skipped_values": [],
         "workflow_skipped": [],
         "workflow_notes": [],
-        "resume": {"lines": 0, "created": 0, "existing": 0, "no_date": 0, "empty_text": 0, "truncation_skipped": 0},
+        "resume": {
+            "created": 0, "matched": 0, "order_updated": 0, "archived": 0,
+            "lines": 0, "explicit": 0, "year_inferred": 0, "year_unresolved": 0,
+            "no_date": 0, "year_fixed": 0, "order_warnings": 0, "empty_text": 0, "truncation_skipped": 0,
+        },
         "errors": [],
     }
 

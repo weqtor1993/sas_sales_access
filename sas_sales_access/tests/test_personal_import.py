@@ -14,7 +14,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sas_sales_access import personal_sync as ps
-from sas_sales_access.personal_sync import PERSONAL_TITLES, _from_sheet_date, _parse_resume_line
+from sas_sales_access import dictionaries as d
+from sas_sales_access.personal_sync import PERSONAL_TITLES, RESUME_ORDER, _from_sheet_date, resume_text
 from sas_sales_access.tests.test_call_workflow import _ensure_user
 
 MGR_IMPORT = "sas-import-a@example.com"
@@ -58,43 +59,6 @@ def _row(cid, **overrides):
     return [row[t] for t in PERSONAL_TITLES]
 
 
-class TestResumeParsing(unittest.TestCase):
-    """Чисті функції парсингу — без бази."""
-
-    def test_full_date_with_year(self):
-        # дд.мм.рррр: 6.05.2026 — 6 травня 2026.
-        self.assertEqual(_parse_resume_line("6.05.2026 я тим не займаюсь"), ("2026-05-06", "я тим не займаюсь"))
-
-    def test_glued_text_no_separator(self):
-        self.assertEqual(_parse_resume_line("28.02.2023блок"), ("2023-02-28", "блок"))
-
-    def test_two_digit_year(self):
-        self.assertEqual(_parse_resume_line("10.04.25 нб"), ("2025-04-10", "нб"))
-
-    def test_date_without_year_keeps_whole_line(self):
-        # Рік не вигадуємо: entry_date=None, рядок цілком текстом.
-        self.assertEqual(_parse_resume_line("11.04 Зараз не пиляє"), (None, "11.04 Зараз не пиляє"))
-
-    def test_unknown_placeholder(self):
-        self.assertEqual(_parse_resume_line("невідомо - інша робота"), (None, "невідомо - інша робота"))
-
-    def test_line_without_date(self):
-        self.assertEqual(_parse_resume_line("ічого"), (None, "ічого"))
-
-    def test_invalid_date_as_text(self):
-        self.assertEqual(_parse_resume_line("32.13 хабар"), (None, "32.13 хабар"))
-
-    def test_empty_line(self):
-        self.assertIsNone(_parse_resume_line("   "))
-
-    def test_dash_separator_without_year(self):
-        # Тире як роздільник, року немає → entry_date=None, рядок цілком текстом.
-        self.assertEqual(_parse_resume_line("07.03 - Сказав, передзвонить"), (None, "07.03 - Сказав, передзвонить"))
-
-    def test_dash_separator_with_year(self):
-        self.assertEqual(_parse_resume_line("07.03.2024 - Сказав, передзвонить"), ("2024-03-07", "Сказав, передзвонить"))
-
-
 class TestSheetDateParsing(unittest.TestCase):
     def test_full_and_short_years(self):
         self.assertEqual(_from_sheet_date("01.01.2017"), "2017-01-01")
@@ -135,6 +99,7 @@ class TestImportPersonal(IntegrationTestCase):
         frappe.set_user("Administrator")
         ps._get_client = cls._orig_get_client
         frappe.db.delete("SAS Call Log Entry", {"customer": cls.customer.name})
+        frappe.db.delete("SAS Call Log Archive", {"customer": cls.customer.name})
         frappe.delete_doc("Customer", CUST_NAME, force=1, ignore_permissions=True)
         super().tearDownClass()
 
@@ -143,6 +108,7 @@ class TestImportPersonal(IntegrationTestCase):
         self._commit_patch.start()
         self.addCleanup(self._commit_patch.stop)
         frappe.db.delete("SAS Call Log Entry", {"customer": self.customer.name})
+        frappe.db.delete("SAS Call Log Archive", {"customer": self.customer.name})
         row = frappe.db.get_value("Customer Manager", {"parent": self.customer.name, "user": self.mgr}, "name")
         frappe.db.set_value(
             "Customer Manager",
@@ -222,22 +188,66 @@ class TestImportPersonal(IntegrationTestCase):
         entries = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["entry_date", "text"])
         self.assertEqual(len(entries), 5)
         dated = {e.text: str(e.entry_date) for e in entries if e.entry_date}
-        self.assertEqual(dated, {"я тим не займаюсь": "2026-05-06", "блок": "2023-02-28"})
+        # «11.04» без року виводиться з послідовності: нижче 06.05.2026 → 11.04.2026.
+        self.assertEqual(
+            dated,
+            {"я тим не займаюсь": "2026-05-06", "Зараз не пиляє, записав номер": "2026-04-11", "блок": "2023-02-28"},
+        )
         undated_texts = {e.text for e in entries if not e.entry_date}
-        # Рядок із датою без року — текст цілком, рік не вигадуємо.
-        self.assertIn("11.04 Зараз не пиляє, записав номер", undated_texts)
-        # Рядок із вже стоючою заглушкою — текст без змін (без подвійної заглушки).
-        self.assertIn("невідомо - інша робота", undated_texts)
-        # Рядок зовсім без дати — заглушка «невідомо» (рішення власника 2026-12-17).
-        self.assertIn("невідомо — ічого", undated_texts)
+        # Рядки без дати — текст як написано (рішення 2026-12-18, без заглушки).
+        self.assertEqual(undated_texts, {"невідомо - інша робота", "ічого"})
 
-    def test_resume_dedup_on_second_import(self):
+    def test_resume_second_import_matches_not_duplicates(self):
         resume = "6.05.2026 привіт\nічого"
         self._import([_row(CUST_NAME, **{"Резюме": resume})], dry_run=False)
         report = self._import([_row(CUST_NAME, **{"Резюме": resume})], dry_run=False)
         self.assertEqual(report["resume"]["created"], 0)
-        self.assertEqual(report["resume"]["existing"], 2)
+        self.assertEqual(report["resume"]["matched"], 2)
+        self.assertEqual(report["resume"]["archived"], 0)
         self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
+
+    def test_overwrite_archives_entries_removed_from_sheet(self):
+        self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе\n10.04.2026 друге"})], dry_run=False)
+        report = self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе"})], dry_run=False)
+        self.assertEqual(report["resume"]["archived"], 1)
+        self.assertEqual(frappe.db.get_all("SAS Call Log Entry", {"customer": self.customer.name}, "text")[0].text, "старе")
+        self.assertEqual(frappe.db.count("SAS Call Log Archive", {"customer": self.customer.name}), 1)
+
+    def test_dry_run_overwrite_changes_nothing(self):
+        self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе\n10.04.2026 друге"})], dry_run=False)
+        report = self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе"})], dry_run=True)
+        self.assertEqual(report["resume"]["archived"], 1)
+        self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
+        self.assertEqual(frappe.db.count("SAS Call Log Archive", {"customer": self.customer.name}), 0)
+
+    def test_manual_entries_kept_and_adopted(self):
+        # Ручний запис, що є в комірці, — стає записом листа; ручний запис поза коміркою — лишається.
+        frappe.get_doc(
+            {"doctype": "SAS Call Log Entry", "customer": self.customer.name, "manager": self.mgr,
+             "author": self.mgr, "entry_date": "2026-05-06", "result": d.RESULT_OTHER, "text": "ручний"}
+        ).insert(ignore_permissions=True)
+        frappe.get_doc(
+            {"doctype": "SAS Call Log Entry", "customer": self.customer.name, "manager": self.mgr,
+             "author": self.mgr, "entry_date": "2020-01-01", "result": d.RESULT_OTHER, "text": "поза коміркою"}
+        ).insert(ignore_permissions=True)
+        report = self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 ручний"})], dry_run=False)
+        self.assertEqual(report["resume"]["matched"], 1)
+        self.assertEqual(report["resume"]["created"], 0)
+        self.assertEqual(report["resume"]["archived"], 0)
+        self.assertEqual(frappe.db.get_value("SAS Call Log Entry", {"text": "ручний"}, "sheet_order"), 0)
+        self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
+
+    def test_history_order_follows_sheet(self):
+        # Порядок листа: рядок без дати між двома датованими лишається на своєму місці.
+        self._import([_row(CUST_NAME, **{"Резюме": "16.11.2025 a\nнб\n15.10.2025 b"})], dry_run=False)
+        rows = frappe.get_all("SAS Call Log Entry", {"customer": self.customer.name}, ["text"], order_by=RESUME_ORDER)
+        self.assertEqual([r.text for r in rows], ["a", "нб", "b"])
+
+    def test_resume_text_round_trip(self):
+        # Експорт комірки з тими самими записами дає ті самі дати і порядок.
+        self._import([_row(CUST_NAME, **{"Резюме": "16.11 a\nнб\n15.10.2025 b"})], dry_run=False)
+        exported = resume_text(self.customer.name, self.mgr)
+        self.assertEqual(exported, "16.11.2025 - a\nнб\n15.10.2025 - b")
 
     def test_resume_truncation_marker_skipped(self):
         # Помітка обрізки експорту не створює запис у ERP.

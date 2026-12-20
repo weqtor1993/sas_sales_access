@@ -12,7 +12,9 @@
   "result",
   "text",
   "author",
-  "created_at"
+  "created_at",
+  "sheet_order",
+  "sort_date"
  ],
  "fields": [
   {
@@ -63,6 +65,20 @@
    "fieldname": "created_at",
    "fieldtype": "Datetime",
    "label": "Створено",
+   "read_only": 1
+  },
+  {
+   "description": "Позиція рядка в комірці «Резюме» персональної таблиці (0 = верх). Порожньо для записів, створених вручну. Заповнює імпорт (TZ-06 §4.3).",
+   "fieldname": "sheet_order",
+   "fieldtype": "Int",
+   "label": "Позиція в комірці «Резюме»",
+   "read_only": 1
+  },
+  {
+   "description": "Дата для сортування історії: дата розмови, а для рядків без дати — дата сусіднього запису комірки. Порядок: sort_date desc, sheet_order asc.",
+   "fieldname": "sort_date",
+   "fieldtype": "Date",
+   "label": "Дата для сортування",
    "read_only": 1
   }
  ],
