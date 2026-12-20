@@ -206,6 +206,19 @@ class TestImportPersonal(IntegrationTestCase):
         self.assertEqual(report["resume"]["archived"], 0)
         self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
 
+    def test_duplicate_sheet_rows_do_not_duplicate_entries(self):
+        row = _row(CUST_NAME, **{"Резюме": "6.05.2026 привіт\nічого"})
+        report = self._import([row, row], dry_run=False)
+        self.assertEqual(report["resume"]["created"], 2)
+        self.assertEqual(report["resume"]["matched"], 2)
+        self.assertEqual(frappe.db.count("SAS Call Log Entry", {"customer": self.customer.name}), 2)
+
+    def test_call_log_has_customer_manager_index(self):
+        columns = {}
+        for i in frappe.db.sql("show index from `tabSAS Call Log Entry`", as_dict=True):
+            columns.setdefault(i.Key_name, []).append(i.Column_name)
+        self.assertIn(["customer", "manager"], columns.values())
+
     def test_overwrite_archives_entries_removed_from_sheet(self):
         self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе\n10.04.2026 друге"})], dry_run=False)
         report = self._import([_row(CUST_NAME, **{"Резюме": "6.05.2026 старе"})], dry_run=False)

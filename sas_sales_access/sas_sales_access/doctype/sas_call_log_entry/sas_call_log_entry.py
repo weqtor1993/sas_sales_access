@@ -17,3 +17,9 @@ class SASCallLogEntry(Document):
         if not self.sort_date and self.entry_date:
             # Ручні записи: сортування за датою розмови (TZ-06 §4.3, рішення 2026-12-18).
             self.sort_date = self.entry_date
+
+
+def on_doctype_update():
+    # Без індексу пошук історії клієнта сканує всю таблицю (імпорт, картка клієнта).
+    # Тут, а не лише в patch: на новому сайті patches позначаються виконаними без запуску.
+    frappe.db.add_index("SAS Call Log Entry", ["customer", "manager"])
