@@ -6,7 +6,7 @@
 
 import frappe
 
-MANAGERS = ["okt1ua.manager@gmail.com", "okt1ua.manager2@gmail.com", "natalia.manager@example.com"]
+MANAGERS = ["okt1ua.manager@gmail.com", "okt1ua.manager2@gmail.com", "natalia.manager@example.com", "kapeliukh.aleksandr@gmail.com"]
 
 
 def execute():
