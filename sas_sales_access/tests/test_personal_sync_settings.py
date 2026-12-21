@@ -60,5 +60,5 @@ class TestPersonalSyncSettings(IntegrationTestCase):
         seeded = len(PERSONAL_SYNC_SEED)
         # Не більше за сід + те, що власник міг додати вручну; дублів немає.
         self.assertGreaterEqual(count, seeded)
-        emails = [r.manager_email for r in frappe.get_all("SAS Personal Sync Manager")]
+        emails = [r.manager_email for r in frappe.get_all("SAS Personal Sync Manager", fields=["manager_email"])]
         self.assertEqual(len(emails), len(set(emails)))
