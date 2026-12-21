@@ -51,7 +51,8 @@ def detect_currency(D, G, hints, rate):
 	return None
 
 
-def parse_secondary(rows, current_from):
+def parse_secondary(rows, current_from, resolve_conflicts=()):
+	"""resolve_conflicts — постачальники (нижній регістр), у яких при різних цінах одного артикулу береться остання (рішення власника R-38)."""
 	rate = num(rows[1][3] if len(rows[1]) > 3 else None) or num(rows[1][4] if len(rows[1]) > 4 else None) or 0
 	candidates = {}
 	skipped = []
@@ -114,7 +115,9 @@ def parse_secondary(rows, current_from):
 			}
 		if priced:
 			distinct = {(c["in"], c["in_cur"], c["rrp"]) for c in priced}
-			if len(distinct) > 1:
+			if len(distinct) > 1 and (priced[0]["supplier"] or "").lower() in resolve_conflicts:
+				priced = priced[-1:]
+			elif len(distinct) > 1:
 				conflicts.append((priced[0]["supplier"] or "", priced[0]["item_code"], sorted(distinct, key=str)))
 				continue
 			p = priced[0]
@@ -127,7 +130,7 @@ def parse_secondary(rows, current_from):
 	}
 
 
-def run(path, dry_run=1, create_suppliers=0, current_from="2026-12-21", out_path=None):
+def run(path, dry_run=1, create_suppliers=0, current_from="2026-12-21", out_path=None, exclude_suppliers=(), resolve_conflicts=()):
 	"""bench console / execute: імпорт вторинки. Звіт — у JSON-файл out_path, коротке зведення — у відповідь."""
 	import json
 
@@ -135,7 +138,8 @@ def run(path, dry_run=1, create_suppliers=0, current_from="2026-12-21", out_path
 
 	rep = import_price_rows(
 		read_csv(path), dry_run=bool(int(dry_run)), current_from=current_from,
-		parser=parse_secondary, create_suppliers=bool(int(create_suppliers)),
+		parser=lambda r, d: parse_secondary(r, d, tuple(x.lower() for x in resolve_conflicts)),
+		create_suppliers=bool(int(create_suppliers)), exclude_suppliers=exclude_suppliers,
 	)
 	if out_path:
 		with open(out_path, "w", encoding="utf-8") as f:

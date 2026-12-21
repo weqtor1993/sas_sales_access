@@ -216,7 +216,7 @@ def read_csv(path):
 		return list(csv.reader(f))
 
 
-def import_price_rows(rows, dry_run=True, current_from="2026-12-21", parser=None, create_suppliers=False, batch=500):
+def import_price_rows(rows, dry_run=True, current_from="2026-12-21", parser=None, create_suppliers=False, batch=500, exclude_suppliers=()):
 	"""Імпорт одного листа «прайс». dry_run=True — лише звіт. Повертає dict зі звітом.
 
 	parser(rows, current_from) -> dict(items, prices, skipped, ...); за замовчуванням — первинка.
@@ -224,10 +224,11 @@ def import_price_rows(rows, dry_run=True, current_from="2026-12-21", parser=None
 	"""
 	current_from = frappe.utils.getdate(current_from)
 	parsed = (parser or parse_rows)(rows, current_from)
-	return write_parsed(parsed, dry_run=dry_run, create_suppliers=create_suppliers, batch=batch)
+	return write_parsed(parsed, dry_run=dry_run, create_suppliers=create_suppliers, batch=batch, exclude_suppliers=exclude_suppliers)
 
 
-def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
+def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500, exclude_suppliers=()):
+	excluded = {x.lower() for x in exclude_suppliers}
 	suppliers = {n.lower(): n for n in frappe.get_all("Supplier", pluck="name")}
 	existing_items = {}
 	for it in frappe.get_all("Item", fields=["name", "item_code"]):
@@ -249,9 +250,12 @@ def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
 			report["unknown_suppliers"][name] = report["unknown_suppliers"].get(name, 0) + 1
 	if create_suppliers and not dry_run:
 		for name in list(report["unknown_suppliers"]):
-			suppliers[name.lower()] = _create_supplier(name)
-			report["suppliers_created"].append(name)
-		report["unknown_suppliers"] = {}
+			if name.lower() in excluded:
+				continue  # не створюється (рішення власника)
+			if name.lower() not in suppliers:  # варіанти написання одного імені (ZELKO / zelko) — одна картка
+				suppliers[name.lower()] = _create_supplier(name)
+				report["suppliers_created"].append(name)
+			report["unknown_suppliers"].pop(name)
 
 	if not dry_run:
 		_ensure_groups(parsed.get("groups", {}))

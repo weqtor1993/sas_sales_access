@@ -115,3 +115,28 @@ class TestSecondaryImportToDb(IntegrationTestCase):
 		self.assertEqual(rep2["suppliers_created"], [self.tag + " постачальник"])
 		self.assertEqual(rep2["prices_updated"], 1)  # без постачальника — оновлення, не дубль
 		self.assertEqual(frappe.db.count("Item Price", {"item_code": self.tag + " заточка"}), 1)
+
+	def test_excluded_supplier_is_not_created(self):
+		rows = HEAD + [
+			["обладнання", self.tag + " A", self.tag + " a1", "70,00", "1 ₴", "60 грн", "70 грн"],
+			["обладнання", self.tag + " B", self.tag + " b1", "70,00", "1 ₴", "60 грн", "70 грн"],
+		]
+		rep = import_price_rows(
+			rows, dry_run=False, current_from="2026-12-21", parser=parse_secondary,
+			create_suppliers=True, exclude_suppliers=[self.tag + " b"],
+		)
+		self.assertEqual(rep["suppliers_created"], [self.tag + " A"])
+		self.assertEqual(rep["unknown_suppliers"], {self.tag + " B": 1})
+
+
+class TestConflictResolution(IntegrationTestCase):
+	def test_conflict_resolved_only_for_listed_supplier(self):
+		rows = [
+			["оснащення", "esco", "DT1", "100,00", "1 ₴", "10,00", "12,00"],
+			["оснащення", "esco", "DT1", "100,00", "1 ₴", "11,00", "13,00"],
+			["оснащення", "other", "DT2", "100,00", "1 ₴", "10,00", "12,00"],
+			["оснащення", "other", "DT2", "100,00", "1 ₴", "11,00", "13,00"],
+		]
+		res = parse_secondary(HEAD + rows, NOW, resolve_conflicts=("esco",))
+		self.assertEqual([(p["supplier"], p["in"]) for p in res["prices"]], [("esco", 11.0)])
+		self.assertEqual([c[0] for c in res["conflicts"]], ["other"])
