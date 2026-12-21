@@ -1,0 +1,170 @@
+{
+ "actions": [],
+ "autoname": "format:RRULE-{#####}",
+ "creation": "2026-12-21 20:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "scope_type",
+  "direction",
+  "supplier",
+  "currency",
+  "for_whom",
+  "col1",
+  "valid_from",
+  "base",
+  "mode",
+  "section_values",
+  "markup",
+  "fixed_rate",
+  "col2",
+  "cap_to_client",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "scope_type",
+   "label": "Рівень",
+   "fieldtype": "Select",
+   "options": "Усі\nНапрямок\nПостачальник",
+   "default": "Напрямок",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Постачальник сильніший за напрямок, напрямок — за «Усі»."
+  },
+  {
+   "fieldname": "direction",
+   "label": "Напрямок",
+   "fieldtype": "Link",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Напрямок'",
+   "mandatory_depends_on": "eval:doc.scope_type=='Напрямок'"
+  },
+  {
+   "fieldname": "supplier",
+   "label": "Постачальник",
+   "fieldtype": "Link",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Постачальник'",
+   "mandatory_depends_on": "eval:doc.scope_type=='Постачальник'"
+  },
+  {
+   "fieldname": "currency",
+   "label": "Валюта",
+   "fieldtype": "Select",
+   "options": "EUR\nUSD\nEUR/USD (коефіцієнт)",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "for_whom",
+   "label": "Для кого курс",
+   "fieldtype": "Select",
+   "options": "Менеджер\nКлієнт",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "col1",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "valid_from",
+   "label": "Діє з",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Можна вказати дату наперед. Старі замовлення не змінюються."
+  },
+  {
+   "fieldname": "base",
+   "label": "База",
+   "fieldtype": "Select",
+   "options": "Середньозважений\nПриватБанк\nМінфін\nGoogle Фінанси",
+   "default": "Середньозважений",
+   "reqd": 1,
+   "description": "Якщо вибраного джерела немає, береться середньозважений."
+  },
+  {
+   "fieldname": "mode",
+   "label": "Режим",
+   "fieldtype": "Select",
+   "options": "Надбавка\nФіксований курс",
+   "default": "Надбавка",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_values",
+   "label": "Значення",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "markup",
+   "label": "Надбавка",
+   "fieldtype": "Float",
+   "precision": "4",
+   "default": "0",
+   "in_list_view": 1,
+   "description": "Для EUR і USD — у гривнях (напр. 1,5). Для коефіцієнта — у пунктах (було 1,15, хочете 1,25 → 0,10). Може бути від'ємною."
+  },
+  {
+   "fieldname": "fixed_rate",
+   "label": "Фіксований курс",
+   "fieldtype": "Float",
+   "precision": "5",
+   "depends_on": "eval:doc.mode=='Фіксований курс'",
+   "mandatory_depends_on": "eval:doc.mode=='Фіксований курс'",
+   "description": "Курс постачальника. Якщо ринковий курс (база) вищий за нього, діє база + надбавка (захист від курсу «в мінус»)."
+  },
+  {
+   "fieldname": "col2",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cap_to_client",
+   "label": "Курс менеджера не вище за курс клієнта",
+   "fieldtype": "Check",
+   "default": "1",
+   "depends_on": "eval:doc.for_whom=='Менеджер' && doc.currency!='EUR/USD (коефіцієнт)'",
+   "description": "Якщо курс менеджера вийшов вищим за курс клієнта — береться курс клієнта."
+  },
+  {
+   "fieldname": "note",
+   "label": "Примітка",
+   "fieldtype": "Small Text"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 20:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Rate Rule",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "permlevel": 0,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "valid_from",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

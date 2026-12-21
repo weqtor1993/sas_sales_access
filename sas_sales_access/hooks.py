@@ -37,6 +37,8 @@ permission_query_conditions = {
     "Customer": "sas_sales_access.customer_assignment.customer_conditions",
     "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_conditions",
     "Item Price": "sas_sales_access.price_access.item_price_conditions",
+    # TZ-07 T3.1d: менеджер і бухгалтер не бачать рядків коефіцієнта € → $.
+    "SAS Daily Rate": "sas_sales_access.rates.rate_conditions",
 }
 
 # Персональні колонки рядків менеджерів: не-адмін бачить і зберігає тільки свій рядок (manager_rows.py).
@@ -46,6 +48,8 @@ doc_events = {
         "on_update": "sas_sales_access.price_access.supplier_on_update",
     },
     "Item Price": {"validate": "sas_sales_access.price_access.item_price_validate"},
+    # TZ-07 T3.1e: курси менеджера і клієнта фіксуються в рядку замовлення.
+    "Sales Order": {"validate": "sas_sales_access.rates.fill_order_rates"},
     "Customer": {
         "onload": "sas_sales_access.manager_rows.strip_foreign_rows",
         "validate": "sas_sales_access.manager_rows.restore_foreign_rows",
@@ -58,6 +62,7 @@ has_permission = {
     "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_has_permission",
     "Item Price": "sas_sales_access.price_access.item_price_permission",
     "Item": "sas_sales_access.price_access.item_permission",
+    "SAS Daily Rate": "sas_sales_access.rates.rate_permission",
 }
 
 scheduler_events = {

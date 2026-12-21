@@ -8,14 +8,27 @@
   "rate_date",
   "currency",
   "col1",
-  "fetched_at",
+  "scope_type",
+  "direction",
+  "supplier",
+  "scope_key",
+  "section_rates",
+  "manager_rate",
+  "col_rates",
+  "client_rate",
   "section_sources",
   "privat",
   "minfin",
   "google",
   "col2",
   "weighted",
-  "weights_note"
+  "fetched_at",
+  "weights_note",
+  "section_rules",
+  "manager_rule",
+  "col3",
+  "client_rule",
+  "guard_note"
  ],
  "fields": [
   {
@@ -30,7 +43,7 @@
    "fieldname": "currency",
    "label": "Валюта",
    "fieldtype": "Select",
-   "options": "EUR\nUSD",
+   "options": "EUR\nUSD\nEUR/USD (коефіцієнт)",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "reqd": 1
@@ -41,38 +54,93 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "fetched_at",
-   "label": "Останнє автооновлення",
-   "fieldtype": "Datetime",
+   "fieldname": "scope_type",
+   "label": "Для кого діє",
+   "fieldtype": "Select",
+   "options": "Усі\nНапрямок\nПостачальник",
+   "default": "Усі",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "«Усі» — ринкові курси і курс за загальним правилом; решта — результат правил напрямку чи постачальника."
+  },
+  {
+   "fieldname": "direction",
+   "label": "Напрямок",
+   "fieldtype": "Link",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Напрямок'"
+  },
+  {
+   "fieldname": "supplier",
+   "label": "Постачальник",
+   "fieldtype": "Link",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Постачальник'"
+  },
+  {
+   "fieldname": "scope_key",
+   "label": "Ключ області",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_rates",
+   "label": "Курси для замовлення (UAH за 1 одиницю; для коефіцієнта — число)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "manager_rate",
+   "label": "Курс менеджера",
+   "fieldtype": "Float",
+   "precision": "5",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_rates",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "client_rate",
+   "label": "Курс клієнта",
+   "fieldtype": "Float",
+   "precision": "5",
+   "in_list_view": 1,
    "read_only": 1
   },
   {
    "fieldname": "section_sources",
-   "label": "Джерела (UAH за 1 одиницю, готівковий продаж)",
-   "fieldtype": "Section Break"
+   "label": "Джерела (готівковий продаж)",
+   "fieldtype": "Section Break",
+   "permlevel": 1
   },
   {
    "fieldname": "privat",
    "label": "ПриватБанк",
    "fieldtype": "Float",
    "precision": "5",
-   "in_list_view": 1,
-   "description": "Готівковий курс продажу (автоматично; можна ввести вручну)."
+   "permlevel": 1,
+   "description": "Автоматично; можна ввести вручну."
   },
   {
    "fieldname": "minfin",
    "label": "Мінфін",
    "fieldtype": "Float",
    "precision": "5",
-   "in_list_view": 1,
-   "description": "Середній готівковий курс продажу банків (автоматично; можна ввести вручну)."
+   "permlevel": 1,
+   "description": "Автоматично; можна ввести вручну."
   },
   {
    "fieldname": "google",
    "label": "Google Фінанси",
    "fieldtype": "Float",
    "precision": "5",
-   "in_list_view": 1,
+   "permlevel": 1,
    "description": "Автоматично не отримується (Google блокує запити) — вводиться вручну."
   },
   {
@@ -86,34 +154,99 @@
    "fieldtype": "Float",
    "precision": "5",
    "read_only": 1,
-   "in_list_view": 1,
-   "description": "Рахується за вагами з «Налаштування курсів»; джерела без значення не враховуються."
+   "permlevel": 1,
+   "description": "За вагами з «Налаштування курсів»; джерела без значення не враховуються."
+  },
+  {
+   "fieldname": "fetched_at",
+   "label": "Останнє автооновлення",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "weights_note",
    "label": "Ваги, застосовані до розрахунку",
    "fieldtype": "Small Text",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_rules",
+   "label": "Застосовані правила",
+   "fieldtype": "Section Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "manager_rule",
+   "label": "Правило курсу менеджера",
+   "fieldtype": "Link",
+   "options": "SAS Rate Rule",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "col3",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "client_rule",
+   "label": "Правило курсу клієнта",
+   "fieldtype": "Link",
+   "options": "SAS Rate Rule",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "guard_note",
+   "label": "Захисти",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-12-21 18:00:00",
+ "modified": "2026-12-21 20:00:00",
  "modified_by": "Administrator",
  "module": "SAS Sales Access",
  "name": "SAS Daily Rate",
  "owner": "Administrator",
  "permissions": [
   {
+   "read": 1,
+   "role": "System Manager",
+   "permlevel": 0,
    "create": 1,
    "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
-   "read": 1,
    "report": 1,
-   "role": "System Manager",
    "share": 1,
-   "write": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "System Manager",
+   "permlevel": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "SAS Sales Manager",
+   "permlevel": 0
+  },
+  {
+   "read": 1,
+   "role": "SAS Accountant",
    "permlevel": 0
   }
  ],

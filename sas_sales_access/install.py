@@ -67,6 +67,7 @@ def after_migrate():
     ensure_selling_calls_menu()
     ensure_personal_sync_settings()
     ensure_price_base()
+    ensure_rate_base()
 
 
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
@@ -477,15 +478,13 @@ def ensure_contact_base():
     frappe.clear_cache(doctype="Contact")
 
 
+ACCOUNTANT_ROLE = "SAS Accountant"
+
+
 def ensure_roles():
-    if not frappe.db.exists("Role", RESTRICTED_ROLE):
-        frappe.get_doc(
-            {
-                "doctype": "Role",
-                "role_name": RESTRICTED_ROLE,
-                "desk_access": 1,
-            }
-        ).insert(ignore_permissions=True)
+    for role in (RESTRICTED_ROLE, ACCOUNTANT_ROLE):
+        if not frappe.db.exists("Role", role):
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 
 
 # --- TZ-07 етап 2: прайси постачальників ---------------------------------------------------
@@ -542,6 +541,25 @@ PRICE_ITEM_GROUPS = [
 
 # Прайс-листи закупівлі: валюта ціни в Item Price береться з прайс-листа.
 PRICE_LISTS = [("Закупівля EUR", "EUR"), ("Закупівля UAH", "UAH"), ("Закупівля USD", "USD")]
+
+
+# TZ-07 T3.1e: курси, зафіксовані в рядку замовлення. Редагує лише адміністратор (рядки заповнюються
+# автоматично, `rates.fill_order_rates`); менеджер і бухгалтер бачать курс менеджера і курс клієнта.
+SALES_ORDER_ITEM_RATE_FIELDS = [
+    {"fieldname": "sas_rate_section", "label": "Курси SAS", "fieldtype": "Section Break", "insert_after": "item_name"},
+    {"fieldname": "sas_rate_currency", "label": "Валюта курсу", "fieldtype": "Select", "options": "EUR\nUSD", "default": "EUR", "insert_after": "sas_rate_section"},
+    {"fieldname": "sas_rate_manager", "label": "Курс менеджера", "fieldtype": "Float", "precision": "4", "read_only": 1, "insert_after": "sas_rate_currency"},
+    {"fieldname": "sas_rate_col", "fieldtype": "Column Break", "insert_after": "sas_rate_manager"},
+    {"fieldname": "sas_rate_client", "label": "Курс клієнта", "fieldtype": "Float", "precision": "4", "read_only": 1, "insert_after": "sas_rate_col"},
+    {"fieldname": "sas_rate_date", "label": "Курс від (дата джерел)", "fieldtype": "Date", "read_only": 1, "insert_after": "sas_rate_client"},
+]
+
+
+def ensure_rate_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields({"Sales Order Item": SALES_ORDER_ITEM_RATE_FIELDS}, ignore_validate=True)
+    frappe.clear_cache(doctype="Sales Order Item")
 
 
 def ensure_price_base():

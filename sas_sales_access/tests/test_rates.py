@@ -47,13 +47,13 @@ class TestRates(IntegrationTestCase):
 		report = rates.update_rates(DAY, fetchers={"privat": lambda: {"EUR": 48.9, "USD": 45.45}, "minfin": broken})
 		self.assertEqual(report["privat"], "ok")
 		self.assertIn("помилка", report["minfin"])
-		eur = frappe.get_doc("SAS Daily Rate", {"rate_date": DAY, "currency": "EUR"})
+		eur = frappe.get_doc("SAS Daily Rate", {"rate_date": DAY, "currency": "EUR", "scope_key": "all"})
 		self.assertEqual(eur.privat, 48.9)
 		self.assertEqual(eur.weighted, 48.9)  # єдине наявне джерело
 
 	def test_manual_google_value_is_kept_on_refetch_and_counted(self):
 		rates.update_rates(DAY, fetchers={"privat": lambda: {"EUR": 48.0, "USD": 45.0}})
-		eur = frappe.get_doc("SAS Daily Rate", {"rate_date": DAY, "currency": "EUR"})
+		eur = frappe.get_doc("SAS Daily Rate", {"rate_date": DAY, "currency": "EUR", "scope_key": "all"})
 		eur.google = 50.0
 		eur.save(ignore_permissions=True)
 		rates.update_rates(DAY, fetchers={"privat": lambda: {"EUR": 48.5, "USD": 45.0}})
