@@ -1,0 +1,110 @@
+"""TZ-07 етап 2: імпорт прайсу вторинки (валюта з даних, дублі, «відсутні», послуги без постачальника)."""
+
+from datetime import date
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sas_sales_access.price_import import import_price_rows, item_key
+from sas_sales_access.price_import_secondary import detect_currency, money, parse_secondary
+
+HEAD = [
+	["", "", "", "КУРС EURO ВИХ", "КУРС EURO ВХ", "", ""],
+	["тип товару", "постачальник", "", "52,50", "52,50", "ВХ", "ВИХ"],
+	["", "", "Документи", "", "", "", ""],
+]
+NOW = date(2026, 12, 21)
+
+
+def parse(rows):
+	return parse_secondary(HEAD + rows, NOW)
+
+
+class TestSecondaryParser(IntegrationTestCase):
+	def test_money_parses_suffix_and_spaces(self):
+		self.assertEqual(money("97\xa0500 грн"), (97500.0, "UAH"))
+		self.assertEqual(money("1 102,74"), (1102.74, None))
+		self.assertEqual(money("* відсутні в новому прайсі"), (None, None))
+		self.assertEqual(money("#VALUE!"), (None, None))
+
+	def test_currency_from_data_not_from_supplier(self):
+		self.assertEqual(detect_currency(518.18, 9.87, set(), 52.5), "EUR")  # D = G × курс
+		self.assertEqual(detect_currency(3.70, 3.70, set(), 52.5), "UAH")  # D == G
+		self.assertEqual(detect_currency(None, 8835.0, {"UAH"}, 52.5), "UAH")  # суфікс «грн»
+		self.assertIsNone(detect_currency(None, 1470.32, set(), 52.5))  # D = «по запиту»
+
+	def test_cmt_row_is_euro_with_group_by_type(self):
+		res = parse([["оснащення", "CMT", "791.021.00", "518,18", "130 ₴", "7,40", "9,87"]])
+		p = res["prices"][0]
+		self.assertEqual((p["supplier"], p["in"], p["in_cur"], p["rrp"], p["rrp_cur"]), ("CMT", 7.4, "EUR", 9.87, "EUR"))
+		self.assertEqual(res["items"][item_key("791.021.00")]["group"], "Оснащення")
+
+	def test_own_sharpening_is_service_without_supplier_in_uah(self):
+		res = parse([["оснащення", "заточка СМТ", "Заточка: дискова пила", "3,70", "1 ₴", "2,50", "3,70"]])
+		p = res["prices"][0]
+		self.assertEqual((p["supplier"], p["in"], p["in_cur"], p["rrp"]), (None, 2.5, "UAH", 3.7))
+		self.assertEqual(res["items"][item_key("Заточка: дискова пила")]["group"], "Послуги")
+
+	def test_uah_suffix_equipment_and_alias_supplier(self):
+		res = parse([["обладнання", "Анатолій Баліцький", "Фрезер ЧПУ", "70000,00", "5 000 ₴", "65\xa0000 грн", "70\xa0000 грн"]])
+		p = res["prices"][0]
+		self.assertEqual((p["supplier"], p["in"], p["in_cur"], p["rrp"]), ("А. Баліцький", 65000.0, "UAH", 70000.0))
+
+	def test_absent_rows_are_not_imported_but_priced_twin_wins(self):
+		res = parse([
+			["оснащення", "CMT", "104.120.30", "3284,93", "822 ₴", "46,92", "62,57"],
+			["оснащення", "CMT", "104.120.30 ", "0,00", "", "* відсутні в новому прайсі", ""],
+			["оснащення", "CMT", "9791117", "0,00", "", "* відсутні в новому прайсі", ""],
+		])
+		self.assertEqual([p["item_code"] for p in res["prices"]], ["104.120.30"])
+		self.assertNotIn(item_key("9791117"), res["items"])
+		self.assertEqual([x[0] for x in res["skipped"]], ["відсутній в новому прайсі"])
+
+	def test_equal_duplicates_merge_conflicting_go_to_report(self):
+		res = parse([
+			["обладнання", "esco", "DT1", "73,65", "17 ₴", "56,65", "73,65"],
+			["обладнання", "esco", "DT1", "73,65", "17 ₴", "56,65", "73,65"],
+			["обладнання", "esco", "DT2", "73,65", "17 ₴", "56,65", "73,65"],
+			["обладнання", "esco", "DT2", "71,50", "17 ₴", "55,00", "71,50"],
+		])
+		self.assertEqual([p["item_code"] for p in res["prices"]], ["DT1"])
+		self.assertEqual(len(res["conflicts"]), 1)
+
+	def test_item_without_price_is_created_headers_are_skipped(self):
+		res = parse([
+			["обладнання", "FDB", "Верстат TS600", "", "", "", ""],
+			["", "", "Обладнання: інше", "", "", "", ""],
+		])
+		self.assertEqual(res["prices"], [])
+		self.assertIn(item_key("Верстат TS600"), res["items"])
+		self.assertEqual([x[0] for x in res["skipped"]], ["рядок-заголовок"])
+
+	def test_ambiguous_currency_is_reported_not_guessed(self):
+		res = parse([["обладнання", "CMT", "DV25P", "по запиту", "", "1 102,74", "1 470,32"]])
+		self.assertEqual(res["prices"], [])
+		self.assertEqual(len(res["unknown_currency"]), 1)
+
+
+class TestSecondaryImportToDb(IntegrationTestCase):
+	def setUp(self):
+		patcher = patch.object(frappe.db, "commit")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.tag = "SAS Test " + frappe.generate_hash(length=6)
+
+	def test_service_price_without_supplier_and_new_supplier_by_flag(self):
+		rows = HEAD + [
+			["оснащення", "заточка СМТ", self.tag + " заточка", "3,70", "1 ₴", "2,50", "3,70"],
+			["обладнання", self.tag + " постачальник", self.tag + " станок", "7000,00", "100 ₴", "6 900 грн", "7 000 грн"],
+		]
+		rep = import_price_rows(rows, dry_run=False, current_from="2026-12-21", parser=parse_secondary)
+		self.assertEqual(rep["errors"], [])
+		self.assertEqual(rep["unknown_suppliers"], {self.tag + " постачальник": 1})
+		own = frappe.get_all("Item Price", filters={"item_code": self.tag + " заточка"}, fields=["supplier", "price_list_rate", "currency", "sas_rrp"])
+		self.assertEqual(len(own), 1)
+		self.assertEqual((own[0].supplier, own[0].price_list_rate, own[0].currency, own[0].sas_rrp), (None, 2.5, "UAH", 3.7))
+		rep2 = import_price_rows(rows, dry_run=False, current_from="2026-12-21", parser=parse_secondary, create_suppliers=True)
+		self.assertEqual(rep2["suppliers_created"], [self.tag + " постачальник"])
+		self.assertEqual(rep2["prices_updated"], 1)  # без постачальника — оновлення, не дубль
+		self.assertEqual(frappe.db.count("Item Price", {"item_code": self.tag + " заточка"}), 1)

@@ -216,10 +216,18 @@ def read_csv(path):
 		return list(csv.reader(f))
 
 
-def import_price_rows(rows, dry_run=True, current_from="2026-12-21"):
-	"""Імпорт одного листа «прайс». dry_run=True — лише звіт. Повертає dict зі звітом."""
+def import_price_rows(rows, dry_run=True, current_from="2026-12-21", parser=None, create_suppliers=False, batch=500):
+	"""Імпорт одного листа «прайс». dry_run=True — лише звіт. Повертає dict зі звітом.
+
+	parser(rows, current_from) -> dict(items, prices, skipped, ...); за замовчуванням — первинка.
+	create_suppliers=True створює відсутніх постачальників, що мають ціни (інакше — лише у звіті).
+	"""
 	current_from = frappe.utils.getdate(current_from)
-	parsed = parse_rows(rows, current_from)
+	parsed = (parser or parse_rows)(rows, current_from)
+	return write_parsed(parsed, dry_run=dry_run, create_suppliers=create_suppliers, batch=batch)
+
+
+def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
 	suppliers = {n.lower(): n for n in frappe.get_all("Supplier", pluck="name")}
 	existing_items = {}
 	for it in frappe.get_all("Item", fields=["name", "item_code"]):
@@ -227,10 +235,26 @@ def import_price_rows(rows, dry_run=True, current_from="2026-12-21"):
 
 	report = {
 		"dry_run": dry_run, "items_new": 0, "items_existing": 0, "prices_new": 0, "prices_updated": 0,
-		"skipped": parsed["skipped"], "guesses": parsed["guesses"], "duplicates": parsed["duplicates"],
-		"errors": [],
+		"skipped": parsed["skipped"], "guesses": parsed.get("guesses", []), "duplicates": parsed["duplicates"],
+		"unknown_suppliers": {}, "suppliers_created": [], "errors": [],
 	}
+	for k in ("conflicts", "unknown_currency"):
+		if k in parsed:
+			report[k] = parsed[k]
+
+	# Постачальники: наявні (без урахування регістру) або створюються за прапорцем.
+	for p in parsed["prices"]:
+		name = p["supplier"]
+		if name and name.lower() not in suppliers:
+			report["unknown_suppliers"][name] = report["unknown_suppliers"].get(name, 0) + 1
+	if create_suppliers and not dry_run:
+		for name in list(report["unknown_suppliers"]):
+			suppliers[name.lower()] = _create_supplier(name)
+			report["suppliers_created"].append(name)
+		report["unknown_suppliers"] = {}
+
 	item_name = {}
+	done = 0
 	for key, it in parsed["items"].items():
 		if key in existing_items:
 			item_name[key] = existing_items[key]
@@ -249,11 +273,18 @@ def import_price_rows(rows, dry_run=True, current_from="2026-12-21"):
 			item_name[key] = doc.name
 		except Exception as e:  # noqa: BLE001 — звіт важливіший за зупинку
 			report["errors"].append(("item", it["item_code"], str(e)[:200]))
+		done += 1
+		if done % batch == 0:
+			frappe.db.commit()
+			print(f"items {done}", flush=True)
+	done = 0
 	for p in parsed["prices"]:
-		sup = suppliers.get(p["supplier"].lower())
-		if not sup:
-			report["errors"].append(("supplier", p["supplier"], "постачальника немає в ERP"))
-			continue
+		if p["supplier"]:
+			sup = suppliers.get(p["supplier"].lower())
+			if not sup:
+				continue  # постачальника ще немає — у звіті unknown_suppliers
+		else:
+			sup = None  # власна послуга без постачальника
 		code = item_name.get(p["key"])
 		if dry_run:
 			report["prices_new"] += 1
@@ -265,17 +296,37 @@ def import_price_rows(rows, dry_run=True, current_from="2026-12-21"):
 			report["prices_new" if created else "prices_updated"] += 1
 		except Exception as e:  # noqa: BLE001
 			report["errors"].append(("price", f'{p["supplier"]} / {p["item_code"]} / {p["valid_from"]}', str(e)[:200]))
+		done += 1
+		if done % batch == 0:
+			frappe.db.commit()
+			print(f"prices {done}", flush=True)
 	if not dry_run:
 		frappe.db.commit()
 	return report
 
 
+def _create_supplier(name):
+	group = frappe.db.get_single_value("Buying Settings", "supplier_group")
+	if not group or frappe.db.get_value("Supplier Group", group, "is_group"):
+		group = "Local" if frappe.db.exists("Supplier Group", "Local") else frappe.db.get_value(
+			"Supplier Group", {"is_group": 0}, "name"
+		)
+	doc = frappe.get_doc(
+		{"doctype": "Supplier", "supplier_name": name, "supplier_group": group, "supplier_type": "Company"}
+	).insert(ignore_permissions=True)
+	return doc.name
+
+
 def _upsert_price(p, item_code, supplier):
 	filters = {
-		"item_code": item_code, "supplier": supplier, "price_list": _list_for(p["in_cur"]),
+		"item_code": item_code, "price_list": _list_for(p["in_cur"]),
 		"valid_from": p["valid_from"], "uom": p["uom"], "buying": 1,
 	}
-	name = frappe.db.get_value("Item Price", filters, "name")
+	if supplier:
+		filters["supplier"] = supplier
+		name = frappe.db.get_value("Item Price", filters, "name")
+	else:
+		name = frappe.db.get_value("Item Price", {**filters, "supplier": ["is", "not set"]}, "name")
 	values = {
 		"price_list_rate": p["in"], "currency": p["in_cur"], "valid_upto": p["valid_upto"],
 		"sas_rrp": p["rrp"], "sas_rrp_currency": p["rrp_cur"] if p["rrp"] is not None else None,
