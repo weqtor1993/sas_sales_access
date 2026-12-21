@@ -506,6 +506,16 @@ ITEM_PRICE_CUSTOM_FIELDS = [
     {"fieldname": "sas_price_col2", "fieldtype": "Column Break", "insert_after": "sas_weld_out_currency"},
     {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_price_col2"},
     {"fieldname": "sas_confirmed_on", "label": "Підтверджено постачальником", "fieldtype": "Date", "insert_after": "sas_source"},
+    {"fieldname": "sas_is_stale", "label": "Застаріла", "fieldtype": "Check", "read_only": 1, "default": "0", "insert_after": "sas_confirmed_on", "in_standard_filter": 1},
+]
+
+# TZ-07 T2.3b / T2.6 (R-39, R-37): перемикачі на постачальнику; прапорець застарілості на ціні.
+SUPPLIER_CUSTOM_FIELDS = [
+    {"fieldname": "sas_price_rules_section", "label": "Прайс SAS", "fieldtype": "Section Break", "insert_after": "payment_terms"},
+    {"fieldname": "sas_managers_edit_prices", "label": "Менеджерам дозволено створювати позиції і змінювати ціни", "fieldtype": "Check", "default": "0", "insert_after": "sas_price_rules_section", "description": "Увімкнено — менеджер бачить ціни цього постачальника, створює його позиції і додає/змінює ціни (видаляти не може). Адміністратор може завжди."},
+    {"fieldname": "sas_price_rules_col", "fieldtype": "Column Break", "insert_after": "sas_managers_edit_prices"},
+    {"fieldname": "sas_stale_highlight", "label": "Підсвічувати застарілі ціни", "fieldtype": "Check", "default": "0", "insert_after": "sas_price_rules_col"},
+    {"fieldname": "sas_stale_days", "label": "Днів до застарівання", "fieldtype": "Int", "default": "30", "depends_on": "eval:doc.sas_stale_highlight", "insert_after": "sas_stale_highlight", "description": "Рахується від дати підтвердження ціни, а якщо її немає — від «Діє з»."},
 ]
 
 ITEM_CUSTOM_FIELDS = [
@@ -541,14 +551,16 @@ def ensure_price_base():
 
     create_custom_fields(
         {
+            "Supplier": SUPPLIER_CUSTOM_FIELDS,
             "Item Price": ITEM_PRICE_CUSTOM_FIELDS,
             "Item": ITEM_CUSTOM_FIELDS,
             "Item Group": ITEM_GROUP_CUSTOM_FIELDS,
         },
         ignore_validate=True,
     )
-    for dt in ("Item Price", "Item", "Item Group"):
+    for dt in ("Item Price", "Item", "Item Group", "Supplier"):
         frappe.clear_cache(doctype=dt)
+    ensure_price_manager_perms()
     for name, parent, min_markup in PRICE_ITEM_GROUPS:
         if not frappe.db.exists("Item Group", name):
             frappe.get_doc(
@@ -584,3 +596,17 @@ def ensure_item_price_quick_entry():
             "Item Price", fieldname, "allow_in_quick_entry", 1, "Check", validate_fields_for_doctype=False
         )
     frappe.clear_cache(doctype="Item Price")
+
+
+# TZ-07 T2.3b (R-39): менеджер (роль SAS Sales Manager) може читати/створювати/змінювати Item і Item Price; видаляти — ні.
+# Фактичний доступ звужують has_permission і permission_query_conditions (price_access.py): лише постачальники з перемикачем.
+PRICE_MANAGER_PERMS = (("Item", ("read", "write", "create")), ("Item Price", ("read", "write", "create")))
+
+
+def ensure_price_manager_perms():
+    from frappe.permissions import add_permission, update_permission_property
+
+    for doctype, ptypes in PRICE_MANAGER_PERMS:
+        add_permission(doctype, "SAS Sales Manager", 0)
+        for ptype in ("read", "write", "create", "delete"):
+            update_permission_property(doctype, "SAS Sales Manager", 0, ptype, 1 if ptype in ptypes else 0)

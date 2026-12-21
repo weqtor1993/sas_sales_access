@@ -32,10 +32,16 @@ doctype_list_js = {"Customer": "public/js/customer_list.js"}
 permission_query_conditions = {
     "Customer": "sas_sales_access.customer_assignment.customer_conditions",
     "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_conditions",
+    "Item Price": "sas_sales_access.price_access.item_price_conditions",
 }
 
 # Персональні колонки рядків менеджерів: не-адмін бачить і зберігає тільки свій рядок (manager_rows.py).
 doc_events = {
+    "Supplier": {
+        "validate": "sas_sales_access.price_access.supplier_validate",
+        "on_update": "sas_sales_access.price_access.supplier_on_update",
+    },
+    "Item Price": {"validate": "sas_sales_access.price_access.item_price_validate"},
     "Customer": {
         "onload": "sas_sales_access.manager_rows.strip_foreign_rows",
         "validate": "sas_sales_access.manager_rows.restore_foreign_rows",
@@ -46,4 +52,8 @@ doc_events = {
 has_permission = {
     "Customer": "sas_sales_access.customer_assignment.has_customer_permission",
     "SAS Call Log Entry": "sas_sales_access.call_workflow.call_log_has_permission",
+    "Item Price": "sas_sales_access.price_access.item_price_permission",
+    "Item": "sas_sales_access.price_access.item_permission",
 }
+
+scheduler_events = {"daily": ["sas_sales_access.price_access.daily"]}
