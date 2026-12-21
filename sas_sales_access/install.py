@@ -534,6 +534,8 @@ PRICE_LISTS = [("Закупівля EUR", "EUR"), ("Закупівля UAH", "UA
 def ensure_price_base():
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
+    ensure_item_price_quick_entry()
+
     create_custom_fields(
         {
             "Item Price": ITEM_PRICE_CUSTOM_FIELDS,
@@ -560,3 +562,22 @@ def ensure_price_base():
         frappe.get_doc(
             {"doctype": "Price List", "price_list_name": name, "currency": currency, "buying": 1, "selling": 0, "enabled": 1}
         ).insert(ignore_permissions=True)
+
+
+# TZ-07 T2.3 (2026-12-21): поле «Дійсний з» у швидкій формі «Додати ціну» на картці товару.
+# ERPNext показує в quick entry лише поля з allow_in_quick_entry; для Item Price це поле було вимкнене.
+# Ідемпотентно: Property Setter створюється лише якщо значення ще не стоїть.
+ITEM_PRICE_QUICK_ENTRY_FIELDS = ["valid_from"]
+
+
+def ensure_item_price_quick_entry():
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    for fieldname in ITEM_PRICE_QUICK_ENTRY_FIELDS:
+        # get_meta враховує Property Setter, тому перевіряємо ефективне значення.
+        if frappe.get_meta("Item Price").get_field(fieldname).allow_in_quick_entry:
+            continue
+        make_property_setter(
+            "Item Price", fieldname, "allow_in_quick_entry", 1, "Check", validate_fields_for_doctype=False
+        )
+    frappe.clear_cache(doctype="Item Price")
