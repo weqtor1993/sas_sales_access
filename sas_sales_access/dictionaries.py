@@ -89,3 +89,56 @@ CLUSTER_VALUES = [
 
 # ---- §7 Тип клієнта (поле Customer Manager.client_type) ----
 CLIENT_TYPE_VALUES = ["B2B", "B2B+"]
+
+# ---- §11 Замовлення: ФОПи, оплата, документи, чеки (TZ-07 R-43, T3.5–T3.6) ----
+BUYER_TYPE_FO = "ФО"
+BUYER_TYPE_FOP = "ФОП"
+BUYER_TYPES = [BUYER_TYPE_FO, BUYER_TYPE_FOP]
+
+# Код запису «💰» у довіднику SAS FOP (без емодзі в ключі; на екрані — назва «💰 Готівка»).
+FOP_CASH_CODE = "ГОТІВКА"
+FOP_REAL_CODES = ["КЮІ", "КОЕ", "РГБ"]
+
+PAY_COD = "накладний платіж"
+PAY_CARD_KEY = "картка-ключ"
+PAY_CARD_CASH = "картка готівка"
+PAY_PP = "ПП"
+PAY_VAT = "ПДВ"
+PAY_VAT_OMIKS = "ПДВ Омікс"
+PAY_VAT_ALLTECH = "ПДВ Аллтех"
+PAY_OFFICE = "офіс"
+PAYMENT_METHODS = [
+    PAY_COD, PAY_CARD_KEY, PAY_CARD_CASH, PAY_PP, PAY_VAT, PAY_VAT_OMIKS, PAY_VAT_ALLTECH, PAY_OFFICE,
+]
+PAYMENT_METHODS_VAT = [PAY_VAT, PAY_VAT_OMIKS, PAY_VAT_ALLTECH]
+# Способи, що вимагають «💰» (готівка) і реального ФОПа.
+PAYMENT_METHODS_CASH_FOP = [PAY_CARD_CASH, PAY_OFFICE]
+PAYMENT_METHODS_REAL_FOP = [PAY_COD, PAY_CARD_KEY, PAY_PP]
+
+PAY_STATUS_UNPAID = "не оплачено"
+PAY_STATUS_ADVANCE = "передоплата"
+PAY_STATUS_PAID = "оплачено"
+PAY_STATUS_RESOLVE = "вирішити"
+PAY_STATUS_WRITTEN_OFF = "роздірібанили"
+PAY_STATUS_WARRANTY = "по гарантії"
+PAYMENT_STATUSES = [
+    PAY_STATUS_UNPAID, PAY_STATUS_ADVANCE, PAY_STATUS_PAID, PAY_STATUS_RESOLVE,
+    PAY_STATUS_WRITTEN_OFF, PAY_STATUS_WARRANTY,
+]
+
+DELIVERY_STATUSES = [
+    "в роботі", "склад", "очікує посилки", "в дорозі", "прибуло", "виконано",
+    "повернуто", "здати", "скасовано", "відмова",
+]
+
+DOCS_NOT_NEEDED = "не потрібні"
+DOCS_ISSUED = "виписано"
+DOCS_SENT = "надіслано"
+DOCS_SIGNED = "підписано"
+DOCS_STATUSES = [DOCS_NOT_NEEDED, DOCS_ISSUED, DOCS_SENT, DOCS_SIGNED]
+
+RECEIPT_NOT_NEEDED = "не потрібен"
+RECEIPT_DEFERRED = "відкладено"
+RECEIPT_DONE = "проведено"
+RECEIPT_FAILED = "не проведено"
+RECEIPT_STATUSES = [RECEIPT_NOT_NEEDED, RECEIPT_DEFERRED, RECEIPT_DONE, RECEIPT_FAILED]
