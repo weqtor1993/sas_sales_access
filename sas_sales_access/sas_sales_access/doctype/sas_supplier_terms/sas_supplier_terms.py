@@ -24,40 +24,27 @@ class SASSupplierTerms(Document):
 			"SAS Supplier Terms",
 			{
 				"supplier": self.supplier,
-				"cost_center": self.cost_center or ["is", "not set"],
 				"valid_from": self.valid_from,
 				"name": ["!=", self.name],
 			},
 		)
 		if duplicate:
 			frappe.throw(
-				_("Для цього постачальника, напрямку і дати вже є умови: {0}").format(duplicate)
+				_("Для цього постачальника і дати вже є умови: {0}").format(duplicate)
 			)
 
 
-def get_supplier_terms(supplier, cost_center=None, on_date=None):
+def get_supplier_terms(supplier, on_date=None):
 	"""Чинні умови постачальника на дату: останній рядок із `valid_from <= дата`.
 
-	Рядок для напрямку має перевагу над рядком «для всіх напрямків».
+	Умови не залежать від напрямку (рішення власника 2026-12-21).
 	Повертає dict або None. Умови з майбутньою датою ігноруються до її настання.
 	"""
 	on_date = getdate(on_date or nowdate())
-	filters = {"supplier": supplier, "valid_from": ["<=", on_date]}
-	fields = ["name", "supplier", "cost_center", "valid_from", *PCT_FIELDS, "vat_own_mode"]
-	if cost_center:
-		rows = frappe.get_all(
-			"SAS Supplier Terms",
-			filters={**filters, "cost_center": cost_center},
-			fields=fields,
-			order_by="valid_from desc",
-			limit=1,
-		)
-		if rows:
-			return rows[0]
 	rows = frappe.get_all(
 		"SAS Supplier Terms",
-		filters={**filters, "cost_center": ["is", "not set"]},
-		fields=fields,
+		filters={"supplier": supplier, "valid_from": ["<=", on_date]},
+		fields=["name", "supplier", "valid_from", *PCT_FIELDS, "vat_own_mode"],
 		order_by="valid_from desc",
 		limit=1,
 	)
