@@ -511,7 +511,7 @@ ITEM_PRICE_CUSTOM_FIELDS = [
 
 # TZ-07 T2.3b / T2.6 (R-39, R-37): перемикачі на постачальнику; прапорець застарілості на ціні.
 SUPPLIER_CUSTOM_FIELDS = [
-    {"fieldname": "sas_price_rules_section", "label": "Прайс SAS", "fieldtype": "Section Break", "insert_after": "payment_terms"},
+    {"fieldname": "sas_price_rules_section", "label": "Прайс SAS", "fieldtype": "Tab Break", "insert_after": "dashboard_tab"},
     {"fieldname": "sas_managers_edit_prices", "label": "Менеджерам дозволено створювати позиції і змінювати ціни", "fieldtype": "Check", "default": "0", "insert_after": "sas_price_rules_section", "description": "Увімкнено — менеджер бачить ціни цього постачальника, створює його позиції і додає/змінює ціни (видаляти не може). Адміністратор може завжди."},
     {"fieldname": "sas_price_rules_col", "fieldtype": "Column Break", "insert_after": "sas_managers_edit_prices"},
     {"fieldname": "sas_stale_highlight", "label": "Підсвічувати застарілі ціни", "fieldtype": "Check", "default": "0", "insert_after": "sas_price_rules_col"},
