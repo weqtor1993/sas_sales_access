@@ -10,8 +10,9 @@
 Не вгадується за постачальником. Якщо визначити не вдалося — рядок у звіті `unknown_currency`.
 
 Правила (TZ-07 R-32…R-36):
-- «* відсутні в новому прайсі» — товар знятий постачальником: НЕ імпортується (історичні артикули
-  створюються при перенесенні замовлень, T5.1).
+- «* відсутні в новому прайсі» — товар знятий постачальником: створюється як товар зі статусом «архівна»,
+  БЕЗ ціни (рішення власника 2026-12-21). «по запиту» — товар зі статусом «по запиту», без ціни.
+- Валюта, яку не вдалося визначити з даних (D порожня), — гривня (рішення власника).
 - Ціна без постачальника (послуги «заточка СМТ», разові позиції) — запис Item Price без постачальника.
 - Дублі артикулу одного постачальника зливаються; різні ціни — у `conflicts`, не імпортуються.
 - Рядки-заголовки (без постачальника і без ціни) пропускаються.
@@ -34,7 +35,7 @@ def money(value):
 	if not s or s.startswith("*") or s.startswith("#"):
 		return None, None
 	hint = "UAH" if re.search(r"грн|₴", s, re.I) else None
-	return num(re.sub(r"грн\.?|₴", "", s, flags=re.I)), hint
+	return num(re.sub(r"грн\.?|₴|€", "", s, flags=re.I)), hint
 
 
 def detect_currency(D, G, hints, rate):
@@ -52,8 +53,8 @@ def detect_currency(D, G, hints, rate):
 
 def parse_secondary(rows, current_from):
 	rate = num(rows[1][3] if len(rows[1]) > 3 else None) or num(rows[1][4] if len(rows[1]) > 4 else None) or 0
-	items, candidates = {}, {}
-	skipped, unknown_currency = [], []
+	candidates = {}
+	skipped = []
 	for r in rows[3:]:
 		r = list(r) + [""] * (7 - len(r))
 		typ, sup_raw, art, d, _e, f, g = (clean_name(x) for x in r[:7])
@@ -80,45 +81,49 @@ def parse_secondary(rows, current_from):
 			"in": None, "in_cur": "EUR", "rrp": None, "rrp_cur": "EUR",
 			"weld_in": None, "weld_in_cur": None, "weld_out": None, "weld_out_cur": None,
 			"valid_from": current_from, "valid_upto": None, "source": "прайс",
-			"_marker": marker, "_group": group,
+			"_marker": marker, "_group": group, "_words": bool(words),
 		}
-		if not marker and F and F > 0:
-			cur = detect_currency(D, G, {h for h in (fh, gh) if h}, rate)
-			if cur is None:
-				unknown_currency.append((sup_raw, art, d, f, g))
-			else:
-				rec["in"], rec["in_cur"], rec["rrp_cur"] = F, cur, cur
-				rec["rrp"] = G if G and G > 0 else None
-		elif not marker and not words and not (F or G):
-			pass  # товар без ціни — лише довідник
+		if not marker and not words and F and F > 0:
+			# Валюта з даних; якщо визначити не можна — гривня (рішення власника 2026-12-21).
+			cur = detect_currency(D, G, {h for h in (fh, gh) if h}, rate) or "UAH"
+			rec["in"], rec["in_cur"], rec["rrp_cur"] = F, cur, cur
+			rec["rrp"] = G if G and G > 0 else None
 		candidates.setdefault(((supplier or "").lower(), key), []).append(rec)
-		items.setdefault(key, {"item_code": art, "group": group, "uom": "Nos", "_marker": marker})
 
-	prices, duplicates, conflicts = [], [], []
+	items, prices, duplicates, conflicts = {}, [], [], []
+	archival = 0
 	for cands in candidates.values():
+		first = cands[0]
 		live = [c for c in cands if not c["_marker"]]
-		if not live:
-			skipped.append(("відсутній в новому прайсі", cands[0]["supplier"] or "", cands[0]["item_code"]))
-			continue
 		priced = [c for c in live if c["in"] is not None]
 		if len(live) > 1:
-			duplicates.append((cands[0]["supplier"] or "", cands[0]["item_code"], len(live)))
-		if not priced:
-			continue
-		distinct = {(c["in"], c["in_cur"], c["rrp"]) for c in priced}
-		if len(distinct) > 1:
-			conflicts.append((priced[0]["supplier"] or "", priced[0]["item_code"], sorted(distinct, key=str)))
-			continue
-		prices.append(priced[0])
-	# Товари, що існують лише як «відсутні» (усі рядки з маркером), в довідник не потрапляють.
-	live_keys = {c["key"] for cands in candidates.values() for c in cands if not c["_marker"]}
-	items = {k: {kk: vv for kk, vv in v.items() if kk != "_marker"} for k, v in items.items() if k in live_keys}
-	for p in prices:
-		p.pop("_marker", None)
-		p.pop("_group", None)
+			duplicates.append((first["supplier"] or "", first["item_code"], len(live)))
+		if not live:
+			availability = "архівна"  # знята з прайсу: товар є, ціни немає
+			archival += 1
+		elif priced:
+			availability = ""
+		elif any(c["_words"] for c in live):
+			availability = "по запиту"
+		else:
+			availability = ""
+		prev = items.get(first["key"])
+		if prev is None or (prev["availability"] and not availability):
+			items[first["key"]] = {
+				"item_code": first["item_code"], "group": first["_group"], "uom": "Nos", "availability": availability,
+			}
+		if priced:
+			distinct = {(c["in"], c["in_cur"], c["rrp"]) for c in priced}
+			if len(distinct) > 1:
+				conflicts.append((priced[0]["supplier"] or "", priced[0]["item_code"], sorted(distinct, key=str)))
+				continue
+			p = priced[0]
+			for k in ("_marker", "_group", "_words"):
+				p.pop(k, None)
+			prices.append(p)
 	return {
 		"items": items, "prices": prices, "skipped": skipped, "duplicates": duplicates,
-		"conflicts": conflicts, "unknown_currency": unknown_currency, "guesses": [],
+		"conflicts": conflicts, "unknown_currency": [], "guesses": [], "archival": archival,
 	}
 
 

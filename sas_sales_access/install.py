@@ -510,6 +510,9 @@ ITEM_PRICE_CUSTOM_FIELDS = [
 
 ITEM_CUSTOM_FIELDS = [
     {"fieldname": "sas_site_sku", "label": "Артикул на сайті", "fieldtype": "Data", "insert_after": "item_name", "search_index": 1},
+    # Позиція була в прайсі, але ціни зараз немає: «по запиту» — ціна уточнюється, «архівна» — знята з прайсу.
+    # Порожньо — звичайна позиція. Ціни архівних і «по запиту» позицій не імпортуються.
+    {"fieldname": "sas_availability", "label": "Статус позиції", "fieldtype": "Select", "options": "\nпо запиту\nархівна", "insert_after": "sas_site_sku", "in_standard_filter": 1},
 ]
 
 # Мінімальна націнка за одиницю (попередження, не заборона; R-36). У валюті ціни.

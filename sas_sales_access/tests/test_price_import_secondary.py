@@ -51,15 +51,26 @@ class TestSecondaryParser(IntegrationTestCase):
 		p = res["prices"][0]
 		self.assertEqual((p["supplier"], p["in"], p["in_cur"], p["rrp"]), ("А. Баліцький", 65000.0, "UAH", 70000.0))
 
-	def test_absent_rows_are_not_imported_but_priced_twin_wins(self):
+	def test_absent_rows_become_archival_items_without_price_priced_twin_wins(self):
 		res = parse([
 			["оснащення", "CMT", "104.120.30", "3284,93", "822 ₴", "46,92", "62,57"],
 			["оснащення", "CMT", "104.120.30 ", "0,00", "", "* відсутні в новому прайсі", ""],
 			["оснащення", "CMT", "9791117", "0,00", "", "* відсутні в новому прайсі", ""],
 		])
 		self.assertEqual([p["item_code"] for p in res["prices"]], ["104.120.30"])
-		self.assertNotIn(item_key("9791117"), res["items"])
-		self.assertEqual([x[0] for x in res["skipped"]], ["відсутній в новому прайсі"])
+		self.assertEqual(res["items"][item_key("104.120.30")]["availability"], "")
+		self.assertEqual(res["items"][item_key("9791117")]["availability"], "архівна")
+		self.assertEqual(res["archival"], 1)
+
+	def test_on_request_rows_keep_item_without_price_and_flag(self):
+		res = parse([["обладнання", "CMT", "DV25P", "по запиту", "", "1 102,74", "1 470,32"]])
+		self.assertEqual(res["prices"], [])
+		self.assertEqual(res["items"][item_key("DV25P")]["availability"], "по запиту")
+
+	def test_unknown_currency_without_words_is_uah(self):
+		res = parse([["обладнання", "KMA", "Дровокол Zipper", "", "", "44 050,00", "53 720,00"]])
+		p = res["prices"][0]
+		self.assertEqual((p["in"], p["in_cur"], p["rrp"], p["rrp_cur"]), (44050.0, "UAH", 53720.0, "UAH"))
 
 	def test_equal_duplicates_merge_conflicting_go_to_report(self):
 		res = parse([
@@ -80,10 +91,6 @@ class TestSecondaryParser(IntegrationTestCase):
 		self.assertIn(item_key("Верстат TS600"), res["items"])
 		self.assertEqual([x[0] for x in res["skipped"]], ["рядок-заголовок"])
 
-	def test_ambiguous_currency_is_reported_not_guessed(self):
-		res = parse([["обладнання", "CMT", "DV25P", "по запиту", "", "1 102,74", "1 470,32"]])
-		self.assertEqual(res["prices"], [])
-		self.assertEqual(len(res["unknown_currency"]), 1)
 
 
 class TestSecondaryImportToDb(IntegrationTestCase):

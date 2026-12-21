@@ -253,12 +253,19 @@ def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
 			report["suppliers_created"].append(name)
 		report["unknown_suppliers"] = {}
 
+	if not dry_run:
+		_ensure_groups(parsed.get("groups", {}))
+	current = {
+		item_key(r.item_code): r for r in frappe.get_all("Item", fields=["name", "item_code", "sas_availability", "sas_site_sku"])
+	}
 	item_name = {}
 	done = 0
 	for key, it in parsed["items"].items():
 		if key in existing_items:
 			item_name[key] = existing_items[key]
 			report["items_existing"] += 1
+			if not dry_run:
+				_sync_item_flags(current.get(key), it)
 			continue
 		report["items_new"] += 1
 		if dry_run:
@@ -268,6 +275,7 @@ def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
 				{
 					"doctype": "Item", "item_code": it["item_code"], "item_name": it["item_code"][:140],
 					"item_group": it["group"], "stock_uom": it["uom"], "is_stock_item": 0, "description": it["item_code"],
+					"sas_availability": it.get("availability") or "", "sas_site_sku": it.get("site_sku") or "",
 				}
 			).insert(ignore_permissions=True)
 			item_name[key] = doc.name
@@ -305,6 +313,27 @@ def write_parsed(parsed, dry_run=True, create_suppliers=False, batch=500):
 	return report
 
 
+def _ensure_groups(groups):
+	"""groups: {назва: (батьківська, is_group)}; батьківські створюються першими."""
+	for name, (parent, is_group) in sorted(groups.items(), key=lambda kv: kv[1][0] != "All Item Groups"):
+		if frappe.db.exists("Item Group", name):
+			continue
+		frappe.get_doc(
+			{"doctype": "Item Group", "item_group_name": name, "parent_item_group": parent, "is_group": 1 if is_group else 0}
+		).insert(ignore_permissions=True)
+
+
+def _sync_item_flags(row, it):
+	"""Статус позиції відображає прайс (оновлюється), артикул на сайті лише заповнюється, ніколи не затирається."""
+	if row is None:
+		return
+	new_av = it.get("availability") or ""
+	if (row.sas_availability or "") != new_av:
+		frappe.db.set_value("Item", row.name, "sas_availability", new_av, update_modified=False)
+	if it.get("site_sku") and not row.sas_site_sku:
+		frappe.db.set_value("Item", row.name, "sas_site_sku", it["site_sku"], update_modified=False)
+
+
 def _create_supplier(name):
 	group = frappe.db.get_single_value("Buying Settings", "supplier_group")
 	if not group or frappe.db.get_value("Supplier Group", group, "is_group"):
@@ -332,7 +361,7 @@ def _upsert_price(p, item_code, supplier):
 		"sas_rrp": p["rrp"], "sas_rrp_currency": p["rrp_cur"] if p["rrp"] is not None else None,
 		"sas_weld_in": p["weld_in"], "sas_weld_in_currency": p["weld_in_cur"],
 		"sas_weld_out": p["weld_out"], "sas_weld_out_currency": p["weld_out_cur"],
-		"sas_source": p["source"],
+		"sas_source": p["source"], "sas_confirmed_on": p.get("confirmed_on"),
 	}
 	if name:
 		doc = frappe.get_doc("Item Price", name)
