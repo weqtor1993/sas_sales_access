@@ -53,6 +53,7 @@ def after_install():
     ensure_contact_base()
     ensure_customer_manager_base()
     ensure_personal_sync_settings()
+    ensure_price_base()
 
 
 def after_migrate():
@@ -65,6 +66,7 @@ def after_migrate():
     ensure_customer_groups()
     ensure_selling_calls_menu()
     ensure_personal_sync_settings()
+    ensure_price_base()
 
 
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
@@ -483,4 +485,78 @@ def ensure_roles():
                 "role_name": RESTRICTED_ROLE,
                 "desk_access": 1,
             }
+        ).insert(ignore_permissions=True)
+
+
+# --- TZ-07 етап 2: прайси постачальників ---------------------------------------------------
+# Ціна постачальника = Item Price (buying) + поля нижче. Нова ціна додається новим записом
+# з «діє з», старі не змінюються. Валюта входу — стандартна `currency` (з прайс-листа),
+# валюта виходу (РРЦ) і спайки — окремі поля.
+PRICE_SOURCES = "прайс\nз замовлення\nвручну\nімпорт історії"
+
+ITEM_PRICE_CUSTOM_FIELDS = [
+    {"fieldname": "sas_price_section", "label": "Прайс SAS", "fieldtype": "Section Break", "insert_after": "valid_upto"},
+    {"fieldname": "sas_rrp", "label": "РРЦ (вихід клієнту)", "fieldtype": "Float", "precision": "4", "insert_after": "sas_price_section"},
+    {"fieldname": "sas_rrp_currency", "label": "Валюта РРЦ", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_rrp"},
+    {"fieldname": "sas_price_col", "fieldtype": "Column Break", "insert_after": "sas_rrp_currency"},
+    {"fieldname": "sas_weld_in", "label": "Спайка: вхід", "fieldtype": "Float", "precision": "4", "insert_after": "sas_price_col"},
+    {"fieldname": "sas_weld_in_currency", "label": "Валюта входу спайки", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_weld_in"},
+    {"fieldname": "sas_weld_out", "label": "Спайка: вихід клієнту", "fieldtype": "Float", "precision": "4", "insert_after": "sas_weld_in_currency"},
+    {"fieldname": "sas_weld_out_currency", "label": "Валюта виходу спайки", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_weld_out"},
+    {"fieldname": "sas_price_col2", "fieldtype": "Column Break", "insert_after": "sas_weld_out_currency"},
+    {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_price_col2"},
+    {"fieldname": "sas_confirmed_on", "label": "Підтверджено постачальником", "fieldtype": "Date", "insert_after": "sas_source"},
+]
+
+ITEM_CUSTOM_FIELDS = [
+    {"fieldname": "sas_site_sku", "label": "Артикул на сайті", "fieldtype": "Data", "insert_after": "item_name", "search_index": 1},
+]
+
+# Мінімальна націнка за одиницю (попередження, не заборона; R-36). У валюті ціни.
+ITEM_GROUP_CUSTOM_FIELDS = [
+    {"fieldname": "sas_min_markup", "label": "Мінімальна націнка (€ за одиницю)", "fieldtype": "Float", "precision": "4", "insert_after": "parent_item_group"},
+]
+
+# (назва, батьківська група, мінімальна націнка)
+PRICE_ITEM_GROUPS = [
+    ("Стрічкові пили", "All Item Groups", 1),
+    ("Розхідники і комплектуючі", "All Item Groups", None),
+    ("Оснащення", "All Item Groups", None),
+    ("Обладнання", "All Item Groups", None),
+    ("Послуги", "All Item Groups", None),
+    ("Пакування", "All Item Groups", None),
+]
+
+# Прайс-листи закупівлі: валюта ціни в Item Price береться з прайс-листа.
+PRICE_LISTS = [("Закупівля EUR", "EUR"), ("Закупівля UAH", "UAH"), ("Закупівля USD", "USD")]
+
+
+def ensure_price_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields(
+        {
+            "Item Price": ITEM_PRICE_CUSTOM_FIELDS,
+            "Item": ITEM_CUSTOM_FIELDS,
+            "Item Group": ITEM_GROUP_CUSTOM_FIELDS,
+        },
+        ignore_validate=True,
+    )
+    for dt in ("Item Price", "Item", "Item Group"):
+        frappe.clear_cache(doctype=dt)
+    for name, parent, min_markup in PRICE_ITEM_GROUPS:
+        if not frappe.db.exists("Item Group", name):
+            frappe.get_doc(
+                {"doctype": "Item Group", "item_group_name": name, "parent_item_group": parent, "is_group": 0}
+            ).insert(ignore_permissions=True)
+        # Значення ставимо лише якщо поле порожнє: власник міг змінити його в адмінці.
+        if min_markup is not None and not frappe.db.get_value("Item Group", name, "sas_min_markup"):
+            frappe.db.set_value("Item Group", name, "sas_min_markup", min_markup)
+    for name, currency in PRICE_LISTS:
+        if frappe.db.exists("Price List", name):
+            continue
+        if not frappe.db.exists("Currency", currency):
+            continue
+        frappe.get_doc(
+            {"doctype": "Price List", "price_list_name": name, "currency": currency, "buying": 1, "selling": 0, "enabled": 1}
         ).insert(ignore_permissions=True)
