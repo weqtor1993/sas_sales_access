@@ -1,0 +1,125 @@
+{
+ "actions": [],
+ "autoname": "format:SUPT-{#####}",
+ "creation": "2026-12-21 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "supplier",
+  "cost_center",
+  "valid_from",
+  "column_break_1",
+  "reserve_pct",
+  "section_vat",
+  "vat_foreign_pct",
+  "column_break_2",
+  "vat_own_mode",
+  "vat_own_pct",
+  "section_note",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Постачальник",
+   "options": "Supplier",
+   "reqd": 1
+  },
+  {
+   "description": "Порожньо — умови для всіх напрямків. Умови з напрямком мають перевагу.",
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Напрямок",
+   "options": "Cost Center"
+  },
+  {
+   "description": "Умови діють з цієї дати (можна вказати дату наперед — база сама почне їх застосовувати). Старі замовлення не змінюються.",
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Діє з",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Закладається у витрати кожного замовлення з запасом: % постачальника + ваші власні + зазор — одним числом. Фактичну різницю рахуємо за оплатами пізніше.",
+   "fieldname": "reserve_pct",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Закладений % витрат",
+   "precision": "2"
+  },
+  {
+   "fieldname": "section_vat",
+   "fieldtype": "Section Break",
+   "label": "Оплата з ПДВ (клієнт платить постачальнику на рахунок)"
+  },
+  {
+   "description": "Метод 1 (допомога): постачальник приймає оплату за чужий товар і знімає з вас цей % від суми, яку заплатив клієнт. Додається у витрати замовлення, прибуток зменшується.",
+   "fieldname": "vat_foreign_pct",
+   "fieldtype": "Percent",
+   "label": "ПДВ, метод 1 (чужий товар): % від суми клієнта",
+   "precision": "2"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Метод 2: постачальник приймає оплату з ПДВ за свій товар. Спосіб, з чого рахується %: (1) знімає з вас % від суми клієнта; (2) зараховує вам % від суми клієнта як прибуток (напр. 15% від 1000 = 150); (3) зменшує ваш чистий прибуток на % (напр. прибуток 200, 20% → ви отримуєте 160).",
+   "fieldname": "vat_own_mode",
+   "fieldtype": "Select",
+   "label": "ПДВ, метод 2 (свій товар): з чого рахується %",
+   "options": "\nзнімає % від суми клієнта\nзараховує % від суми клієнта як прибуток\nзменшує чистий прибуток на %"
+  },
+  {
+   "fieldname": "vat_own_pct",
+   "fieldtype": "Percent",
+   "label": "ПДВ, метод 2 (свій товар): %",
+   "precision": "2"
+  },
+  {
+   "fieldname": "section_note",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Примітка"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 12:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Supplier Terms",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "valid_from",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "supplier",
+ "track_changes": 1
+}

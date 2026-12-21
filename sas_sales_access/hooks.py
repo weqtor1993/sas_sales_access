@@ -16,7 +16,11 @@ after_install = "sas_sales_access.install.after_install"
 after_migrate = ["sas_sales_access.install.after_migrate"]
 
 # Кнопки обдзвону в картці клієнта (TZ-01 §6.4): див. public/js/customer.js.
-doctype_js = {"Customer": "public/js/customer.js"}
+doctype_js = {
+    "Customer": "public/js/customer.js",
+    # TZ-07: кнопка «Умови постачальника» на картці постачальника.
+    "Supplier": "public/js/supplier.js",
+}
 
 # Пункти «Імпорт» у меню «Додати клієнта» списку Клієнти (TZ-02 §2, T08):
 # public/js/customer_list.js. Файл підключається через doctype_list_js,

@@ -7,3 +7,4 @@ sas_sales_access.patches.v0_1.remove_crm_leftovers
 sas_sales_access.patches.v0_1.call_log_author
 sas_sales_access.patches.v0_1.call_log_sort_date
 sas_sales_access.patches.v0_1.call_log_index
+sas_sales_access.patches.v0_1.seed_suppliers
