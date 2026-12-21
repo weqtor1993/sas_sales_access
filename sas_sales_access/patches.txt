@@ -10,3 +10,4 @@ sas_sales_access.patches.v0_1.call_log_index
 sas_sales_access.patches.v0_1.seed_suppliers
 sas_sales_access.patches.v0_1.seed_supplier_terms
 sas_sales_access.patches.v0_1.seed_vat_payment_modes
+sas_sales_access.patches.v0_1.seed_price_switches
