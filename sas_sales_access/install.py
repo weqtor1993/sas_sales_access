@@ -68,6 +68,7 @@ def after_migrate():
     ensure_personal_sync_settings()
     ensure_price_base()
     ensure_rate_base()
+    ensure_salary_base()
 
 
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).
@@ -560,6 +561,25 @@ def ensure_rate_base():
 
     create_custom_fields({"Sales Order Item": SALES_ORDER_ITEM_RATE_FIELDS}, ignore_validate=True)
     frappe.clear_cache(doctype="Sales Order Item")
+
+
+# TZ-07 T3.3 (R-42): умови ЗП менеджера — вкладка «Умови ЗП» на картці користувача.
+# permlevel 1: бачить і змінює лише System Manager (менеджер своїх умов не бачить).
+USER_SALARY_FIELDS = [
+    {"fieldname": "sas_salary_tab", "label": "Умови ЗП", "fieldtype": "Tab Break", "permlevel": 1, "insert_after": "active_sessions"},
+    {"fieldname": "sas_manager_terms", "label": "Умови ЗП менеджера", "fieldtype": "Table", "options": "SAS Manager Terms", "permlevel": 1, "insert_after": "sas_salary_tab"},
+]
+
+
+def ensure_salary_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+    from frappe.permissions import add_permission, update_permission_property
+
+    create_custom_fields({"User": USER_SALARY_FIELDS}, ignore_validate=True)
+    add_permission("User", "System Manager", 1)
+    for ptype in ("read", "write"):
+        update_permission_property("User", "System Manager", 1, ptype, 1)
+    frappe.clear_cache(doctype="User")
 
 
 def ensure_price_base():

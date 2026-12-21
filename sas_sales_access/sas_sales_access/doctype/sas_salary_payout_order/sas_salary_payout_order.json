@@ -1,0 +1,21 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 22:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": ["sales_order", "amount"],
+ "fields": [
+  {"fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order", "in_list_view": 1, "label": "Замовлення", "reqd": 1},
+  {"fieldname": "amount", "fieldtype": "Currency", "in_list_view": 1, "label": "ЗП, грн", "reqd": 1}
+ ],
+ "modified": "2026-12-21 22:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS Salary Payout Order",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

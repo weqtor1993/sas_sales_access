@@ -1,0 +1,29 @@
+{
+ "actions": [],
+ "autoname": "format:SALP-{#####}",
+ "creation": "2026-12-21 22:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["manager", "payout_date", "amount", "section_orders", "orders", "note"],
+ "fields": [
+  {"fieldname": "manager", "fieldtype": "Link", "options": "User", "in_list_view": 1, "in_standard_filter": 1, "label": "Менеджер", "reqd": 1},
+  {"fieldname": "payout_date", "fieldtype": "Date", "in_list_view": 1, "in_standard_filter": 1, "label": "Дата виплати", "default": "Today", "reqd": 1},
+  {"fieldname": "amount", "fieldtype": "Currency", "in_list_view": 1, "label": "Сума, грн", "description": "Якщо заповнено список замовлень — рахується як сума рядків."},
+  {"fieldname": "section_orders", "fieldtype": "Section Break", "label": "Замовлення, за які виплачено"},
+  {"fieldname": "orders", "fieldtype": "Table", "options": "SAS Salary Payout Order", "label": "Замовлення"},
+  {"fieldname": "note", "fieldtype": "Small Text", "label": "Примітка"}
+ ],
+ "modified": "2026-12-21 22:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS Salary Payout",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"read": 1, "role": "SAS Sales Manager"}
+ ],
+ "sort_field": "payout_date",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "manager",
+ "track_changes": 1
+}
