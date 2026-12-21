@@ -564,10 +564,10 @@ def ensure_price_base():
         ).insert(ignore_permissions=True)
 
 
-# TZ-07 T2.3 (2026-12-21): поле «Дійсний з» у швидкій формі «Додати ціну» на картці товару.
+# TZ-07 T2.3 (2026-12-21): поля «Дійсний з» і «Вихідна ціна (РРЦ)» у швидкій формі «Додати ціну» на картці товару.
 # ERPNext показує в quick entry лише поля з allow_in_quick_entry; для Item Price це поле було вимкнене.
 # Ідемпотентно: Property Setter створюється лише якщо значення ще не стоїть.
-ITEM_PRICE_QUICK_ENTRY_FIELDS = ["valid_from"]
+ITEM_PRICE_QUICK_ENTRY_FIELDS = ["valid_from", "sas_rrp"]
 
 
 def ensure_item_price_quick_entry():
