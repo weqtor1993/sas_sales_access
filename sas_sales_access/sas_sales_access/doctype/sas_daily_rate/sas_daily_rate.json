@@ -1,0 +1,125 @@
+{
+ "actions": [],
+ "autoname": "format:RATE-{#####}",
+ "creation": "2026-12-21 18:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "rate_date",
+  "currency",
+  "col1",
+  "fetched_at",
+  "section_sources",
+  "privat",
+  "minfin",
+  "google",
+  "col2",
+  "weighted",
+  "weights_note"
+ ],
+ "fields": [
+  {
+   "fieldname": "rate_date",
+   "label": "Дата",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "label": "Валюта",
+   "fieldtype": "Select",
+   "options": "EUR\nUSD",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "col1",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fetched_at",
+   "label": "Останнє автооновлення",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_sources",
+   "label": "Джерела (UAH за 1 одиницю, готівковий продаж)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "privat",
+   "label": "ПриватБанк",
+   "fieldtype": "Float",
+   "precision": "5",
+   "in_list_view": 1,
+   "description": "Готівковий курс продажу (автоматично; можна ввести вручну)."
+  },
+  {
+   "fieldname": "minfin",
+   "label": "Мінфін",
+   "fieldtype": "Float",
+   "precision": "5",
+   "in_list_view": 1,
+   "description": "Середній готівковий курс продажу банків (автоматично; можна ввести вручну)."
+  },
+  {
+   "fieldname": "google",
+   "label": "Google Фінанси",
+   "fieldtype": "Float",
+   "precision": "5",
+   "in_list_view": 1,
+   "description": "Автоматично не отримується (Google блокує запити) — вводиться вручну."
+  },
+  {
+   "fieldname": "col2",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "weighted",
+   "label": "Середньозважений",
+   "fieldtype": "Float",
+   "precision": "5",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Рахується за вагами з «Налаштування курсів»; джерела без значення не враховуються."
+  },
+  {
+   "fieldname": "weights_note",
+   "label": "Ваги, застосовані до розрахунку",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 18:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Daily Rate",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1,
+   "permlevel": 0
+  }
+ ],
+ "sort_field": "rate_date",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "title_field": "currency"
+}

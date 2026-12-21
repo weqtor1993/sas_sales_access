@@ -25,7 +25,11 @@ doctype_js = {
 # Пункти «Імпорт» у меню «Додати клієнта» списку Клієнти (TZ-02 §2, T08):
 # public/js/customer_list.js. Файл підключається через doctype_list_js,
 # тобто лише на списку Customer.
-doctype_list_js = {"Customer": "public/js/customer_list.js"}
+doctype_list_js = {
+    "Customer": "public/js/customer_list.js",
+    # TZ-07 T3.1a: кнопка «Оновити зараз» у списку курсів.
+    "SAS Daily Rate": "public/js/daily_rate_list.js",
+}
 
 # Фільтр списку клієнтів: менеджер бачить лише тих, кому призначений (customer_assignment.py).
 # Історія дзвінків: менеджер бачить тільки свої записи, адмін — усі (call_workflow.py, TZ-01 T07).
@@ -56,4 +60,8 @@ has_permission = {
     "Item": "sas_sales_access.price_access.item_permission",
 }
 
-scheduler_events = {"daily": ["sas_sales_access.price_access.daily"]}
+scheduler_events = {
+    "daily": ["sas_sales_access.price_access.daily"],
+    # TZ-07 T3.1a: курси раз на день після заданої години, невдале повторюється щогодини.
+    "hourly": ["sas_sales_access.rates.hourly"],
+}

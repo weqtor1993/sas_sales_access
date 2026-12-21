@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 18:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_weights",
+  "weight_privat",
+  "weight_minfin",
+  "weight_google",
+  "col1",
+  "update_hour",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_weights",
+   "label": "Ваги джерел",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "weight_privat",
+   "label": "Вага: ПриватБанк",
+   "fieldtype": "Float",
+   "default": "0.4",
+   "precision": "3",
+   "reqd": 1
+  },
+  {
+   "fieldname": "weight_minfin",
+   "label": "Вага: Мінфін",
+   "fieldtype": "Float",
+   "default": "0.3",
+   "precision": "3",
+   "reqd": 1
+  },
+  {
+   "fieldname": "weight_google",
+   "label": "Вага: Google Фінанси",
+   "fieldtype": "Float",
+   "default": "0.3",
+   "precision": "3",
+   "reqd": 1,
+   "description": "Якщо джерело не має значення, його вага не враховується, а ваги решти нормуються."
+  },
+  {
+   "fieldname": "col1",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "update_hour",
+   "label": "Година автооновлення (0–23)",
+   "fieldtype": "Int",
+   "default": "7",
+   "reqd": 1,
+   "description": "Курси оновлюються раз на день, не раніше цієї години; невдале оновлення повторюється щогодини."
+  },
+  {
+   "fieldname": "note",
+   "label": "Примітка",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "default": "Курси менеджера і клієнта задаються правилами (T3.1b)."
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-21 18:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Rate Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1,
+   "permlevel": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
