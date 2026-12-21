@@ -41,6 +41,8 @@ permission_query_conditions = {
     "SAS Daily Rate": "sas_sales_access.rates.rate_conditions",
     # TZ-07 T3.3: менеджер бачить лише свої виплати ЗП.
     "SAS Salary Payout": "sas_sales_access.salary.payout_conditions",
+    # TZ-07 T4.1а: менеджер бачить лише свої замовлення.
+    "Sales Order": "sas_sales_access.order_access.order_conditions",
 }
 
 # Персональні колонки рядків менеджерів: не-адмін бачить і зберігає тільки свій рядок (manager_rows.py).
@@ -51,7 +53,13 @@ doc_events = {
     },
     "Item Price": {"validate": "sas_sales_access.price_access.item_price_validate"},
     # TZ-07 T3.1e: курси менеджера і клієнта фіксуються в рядку замовлення.
-    "Sales Order": {"validate": "sas_sales_access.rates.fill_order_rates"},
+    # TZ-07 T4.1а: менеджер замовлення, замок після «оплачено», статус документів (order_access.py).
+    "Sales Order": {
+        "validate": [
+            "sas_sales_access.order_access.validate_order",
+            "sas_sales_access.rates.fill_order_rates",
+        ]
+    },
     # TZ-07 T3.3: перевірка умов ЗП на картці користувача.
     "User": {"validate": "sas_sales_access.salary.validate_user_terms"},
     "Customer": {
@@ -68,6 +76,7 @@ has_permission = {
     "Item": "sas_sales_access.price_access.item_permission",
     "SAS Daily Rate": "sas_sales_access.rates.rate_permission",
     "SAS Salary Payout": "sas_sales_access.salary.payout_permission",
+    "Sales Order": "sas_sales_access.order_access.order_permission",
 }
 
 scheduler_events = {

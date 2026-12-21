@@ -69,6 +69,14 @@ def after_migrate():
     ensure_price_base()
     ensure_rate_base()
     ensure_salary_base()
+    ensure_order_base()
+
+
+def ensure_order_base():
+    # Імпорт усередині функції: order_fields сам імпортує AD_CHANNEL_VALUES звідси.
+    from .order_fields import ensure_order_base as _ensure
+
+    _ensure()
 
 
 # Поля з вкладки «Деталі» ERPNext, потрібні при дзвінку, — переносимо в «Огляд» (TZ-04 Q-1, варіант А).

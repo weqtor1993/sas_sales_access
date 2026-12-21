@@ -142,3 +142,9 @@ RECEIPT_DEFERRED = "відкладено"
 RECEIPT_DONE = "проведено"
 RECEIPT_FAILED = "не проведено"
 RECEIPT_STATUSES = [RECEIPT_NOT_NEEDED, RECEIPT_DEFERRED, RECEIPT_DONE, RECEIPT_FAILED]
+
+# Перевізник (T4.1, блок B, рішення власника 2026-12-21): «Самовивіз» — для нього відділення і ТТН не потрібні.
+CARRIER_NP = "Нова пошта"
+CARRIER_UP = "Укрпошта"
+CARRIER_PICKUP = "Самовивіз"
+CARRIERS = [CARRIER_NP, CARRIER_UP, CARRIER_PICKUP]

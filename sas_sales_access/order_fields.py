@@ -1,0 +1,258 @@
+"""TZ-07 T4.1а: поля замовлення (`Sales Order`) і рядка (`Sales Order Item`) та права доступу до них.
+
+Тільки структура і права, без логіки (формули, підстановки, умовна обов'язковість — T4.2/T4.3).
+Перелік полів і рішення власника — docs/reference/order-fields.md, ролі — TZ-07 «Ролі і доступ».
+
+Права по полях — рівні доступу (`permlevel`) на DocType `Sales Order`; рядки замовлення беруть
+рівні батька. Ролі: директор = `System Manager`, бухгалтер = `SAS Accountant`, менеджер = `SAS Sales Manager`.
+
+| рівень | константа      | читають            | пишуть           | що там                                          |
+|--------|----------------|--------------------|------------------|-------------------------------------------------|
+| 0      | —              | директор, бух, мен | директор, бух, мен | основні поля                                    |
+| 1      | LVL_DIR_ACC    | директор, бухгалтер | директор, бухгалтер | звірка, коефіцієнт € → $ із запасом             |
+| 2      | LVL_COST       | директор, менеджер | директор, менеджер | витрати, прибуток, ціна дилера (бухгалтер — ні) |
+| 3      | LVL_DIR_ONLY   | директор           | директор         | фактичні курс і комісія віконки                 |
+| 5      | LVL_PAY        | усі три            | директор, бухгалтер | статус оплати, чек                              |
+| 6      | LVL_DIR_WRITE  | усі три            | директор         | менеджер замовлення, оплата з-п                 |
+"""
+
+import frappe
+
+from .customer_assignment import RESTRICTED_ROLE
+from . import dictionaries as d
+from .install import AD_CHANNEL_VALUES
+
+DIRECTOR_ROLE = "System Manager"
+MANAGER_ROLE = RESTRICTED_ROLE
+ACCOUNTANT_ROLE = "SAS Accountant"
+
+LVL_DIR_ACC = 1
+LVL_COST = 2
+LVL_DIR_ONLY = 3
+LVL_PAY = 5
+LVL_DIR_WRITE = 6
+
+PTYPES = ("read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report", "export", "share")
+_ALL = set(PTYPES)
+_RW = {"read", "write"}
+_R = {"read"}
+_OFFICE = {"print", "email", "report"}
+
+# Рівень → роль → дозволи. Роль, якої в рівні немає, доступу до його полів не має.
+ORDER_PERMS = {
+	0: {
+		DIRECTOR_ROLE: _ALL,
+		ACCOUNTANT_ROLE: _RW | {"submit"} | _OFFICE,
+		MANAGER_ROLE: _RW | {"create"} | _OFFICE,
+	},
+	LVL_DIR_ACC: {DIRECTOR_ROLE: _RW, ACCOUNTANT_ROLE: _RW},
+	LVL_COST: {DIRECTOR_ROLE: _RW, MANAGER_ROLE: _RW},
+	LVL_DIR_ONLY: {DIRECTOR_ROLE: _RW},
+	LVL_PAY: {DIRECTOR_ROLE: _RW, ACCOUNTANT_ROLE: _RW, MANAGER_ROLE: _R},
+	LVL_DIR_WRITE: {DIRECTOR_ROLE: _RW, ACCOUNTANT_ROLE: _R, MANAGER_ROLE: _R},
+}
+ORDER_ROLES = (DIRECTOR_ROLE, ACCOUNTANT_ROLE, MANAGER_ROLE)
+
+
+def _select(values, blank=True):
+	return ("\n" if blank else "") + "\n".join(values)
+
+
+def _chain(anchor, rows):
+	"""Розставляє `insert_after` по порядку рядків. Рядок: (fieldname, label, fieldtype, extra dict)."""
+	fields, prev = [], anchor
+	for fieldname, label, fieldtype, extra in rows:
+		field = {"fieldname": fieldname, "fieldtype": fieldtype, "insert_after": prev}
+		if label:
+			field["label"] = label
+		field.update(extra)
+		fields.append(field)
+		prev = fieldname
+	return fields
+
+
+def _sec(name, label, level=0):
+	return (name, label, "Section Break", {"permlevel": level} if level else {})
+
+
+def _col(name):
+	return (name, None, "Column Break", {})
+
+
+def _f(name, label, fieldtype, level=0, **extra):
+	if level:
+		extra["permlevel"] = level
+	return (name, label, fieldtype, extra)
+
+
+# --- шапка замовлення --------------------------------------------------------------------------
+
+ORDER_ROWS = [
+	("sas_order_tab", "Замовлення SAS", "Tab Break", {}),
+	_sec("sas_main_sec", "Основне"),
+	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
+	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, in_standard_filter=1),
+	_f("sas_purchase_no", "Номер покупки клієнта (LTV)", "Int", read_only=1),
+	_col("sas_main_col"),
+	_f("sas_fop", "Наш ФОП", "Link", options="SAS FOP", reqd=1),
+	_f("sas_buyer_type", "Тип покупця", "Select", options=_select(d.BUYER_TYPES)),
+	_f("sas_payment_method", "Спосіб оплати", "Link", options="Mode of Payment"),
+
+	_sec("sas_pay_sec", "Оплата, документи, чек"),
+	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
+	_f("sas_advance", "Аванс", "Currency"),
+	_f("sas_docs_status", "Статус документів", "Select", options=_select(d.DOCS_STATUSES), allow_on_submit=1),
+	_f("sas_invoice_no", "Номер рахунку (= видаткової)", "Data", read_only=1),
+	_col("sas_pay_col"),
+	_f("sas_receipt_status", "Статус чека", "Select", LVL_PAY, options=_select(d.RECEIPT_STATUSES), allow_on_submit=1),
+	_f("sas_receipt_no", "Номер чека", "Data", LVL_PAY, allow_on_submit=1),
+	_f("sas_receipt_url", "Посилання на чек", "Data", LVL_PAY, options="URL", allow_on_submit=1),
+
+	_sec("sas_delivery_sec", "Доставка і одержувач"),
+	_f("sas_delivery_status", "Статус доставки", "Select", options=_select(d.DELIVERY_STATUSES, blank=False), default=d.DELIVERY_STATUSES[0], allow_on_submit=1, in_standard_filter=1),
+	_f("sas_carrier", "Перевізник", "Select", options=_select(d.CARRIERS), allow_on_submit=1),
+	_f("sas_ttn", "ТТН", "Data", allow_on_submit=1),
+	_col("sas_delivery_col"),
+	_f("sas_recipient_name", "ПІБ одержувача", "Data", reqd=1),
+	_f("sas_recipient_phone", "Телефон одержувача", "Data", options="Phone", reqd=1),
+	_f("sas_recipient_city", "Населений пункт", "Data"),
+	_f("sas_recipient_region", "Область", "Data"),
+	_f("sas_recipient_branch", "Відділення", "Data"),
+
+	_sec("sas_money_sec", "Витрати і прибуток", LVL_COST),
+	_f("sas_cost_total", "Витрати, грн", "Currency", LVL_COST, read_only=1),
+	_f("sas_profit", "Прибуток, грн", "Currency", LVL_COST, read_only=1),
+	_f("sas_margin", "Маржа, %", "Percent", LVL_COST, read_only=1),
+
+	_sec("sas_window_sec", "Віконка", LVL_COST),
+	_f("sas_batch_no", "Поставка (номер партії)", "Data", LVL_COST),
+	_f("sas_batch_profit", "Прибуток поставки, грн", "Currency", LVL_COST, read_only=1),
+	_f("sas_transfer_pct", "Комісія за переказ (із запасом), %", "Percent", LVL_COST),
+	_f("sas_transfer_amount", "Комісія за переказ (із запасом), $", "Currency", LVL_COST, read_only=1),
+	_col("sas_window_col"),
+	_f("sas_eur_usd", "Коефіцієнт € → $ (із запасом)", "Float", LVL_DIR_ACC, precision="4"),
+	_f("sas_eur_usd_actual", "Коефіцієнт € → $ (фактичний)", "Float", LVL_DIR_ONLY, precision="4"),
+	_f("sas_transfer_pct_actual", "Комісія за переказ (фактична), %", "Percent", LVL_DIR_ONLY),
+
+	_sec("sas_salary_sec", "ЗП менеджера", LVL_DIR_WRITE),
+	_f("sas_salary_paid", "ЗП виплачено", "Check", LVL_DIR_WRITE, allow_on_submit=1),
+	_f("sas_salary_payout", "Виплата ЗП", "Link", LVL_DIR_WRITE, options="SAS Salary Payout", read_only=1, allow_on_submit=1),
+
+	_sec("sas_reconcile_sec", "Звірка (бухгалтер)", LVL_DIR_ACC),
+	_f("sas_reconcile_status", "Статус звірки", "Data", LVL_DIR_ACC, allow_on_submit=1),
+	_f("sas_reconcile_period", "Погоджено бухгалтером (період)", "Data", LVL_DIR_ACC, allow_on_submit=1),
+	_f("sas_reconcile_date", "Дата проведення", "Date", LVL_DIR_ACC, allow_on_submit=1),
+]
+
+# --- рядок замовлення --------------------------------------------------------------------------
+
+ITEM_ROWS = [
+	_sec("sas_line_sec", "Позиція SAS"),
+	_f("sas_length_m", "Довжина пили, м", "Float", precision="4"),
+	_f("sas_total_m", "Метраж, м", "Float", precision="4", read_only=1),
+	_f("sas_price_client", "Ціна клієнта (підказка; за метр для пил)", "Float", precision="4"),
+	_col("sas_line_col"),
+	_f("sas_weld", "Зварка", "Check", default="1"),
+	_f("sas_weld_amount", "Ціна зварки", "Currency"),
+	_f("sas_sharpen", "Заточка", "Check"),
+	_f("sas_sharpen_amount", "Ціна заточки", "Currency"),
+	_f("sas_delivery_amount", "Доставка", "Currency"),
+
+	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
+	_f("sas_price_supplier", "Ціна дилера (знімок)", "Float", LVL_COST, precision="4"),
+	_f("sas_pack_amount", "Коробка", "Currency", LVL_COST),
+	_f("sas_extra_cost", "Дод. витрати", "Currency", LVL_COST),
+	_col("sas_line_cost_col"),
+	_f("sas_price_in_usd", "Ціна вх $ (віконка, із запасом)", "Float", LVL_COST, precision="4", read_only=1),
+]
+
+# Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
+HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
+
+# Властивості, які синхронізуються в уже створені Custom Field (create_custom_fields їх не оновлює).
+SYNC_PROPS = (
+	"label", "fieldtype", "options", "permlevel", "reqd", "default", "read_only", "allow_on_submit",
+	"precision", "in_standard_filter",
+)
+
+
+def order_fields():
+	"""Custom Field для Sales Order (рівень шапки)."""
+	meta = frappe.get_meta("Sales Order")
+	std = [f.fieldname for f in meta.fields if not f.fieldname.startswith("sas_")]
+	return _chain(std[-1], ORDER_ROWS)
+
+
+def item_fields():
+	"""Custom Field для Sales Order Item: після курсів (T3.1e)."""
+	return _chain("sas_rate_date", ITEM_ROWS)
+
+
+def _sync_custom_fields(doctype, fields):
+	for f in fields:
+		name = f"{doctype}-{f['fieldname']}"
+		if not frappe.db.exists("Custom Field", name):
+			continue
+		current = frappe.db.get_value("Custom Field", name, list(SYNC_PROPS), as_dict=True)
+		want = {k: f.get(k) for k in SYNC_PROPS if k in f}
+		diff = {}
+		for key, value in want.items():
+			old = current.get(key)
+			if (old or None) != (value or None) and str(old) != str(value):
+				diff[key] = value
+		# Властивості, яких у списку немає, повертаємо до нейтрального значення (permlevel, reqd...).
+		for key in ("permlevel", "reqd", "read_only", "allow_on_submit"):
+			if key not in want and current.get(key):
+				diff[key] = 0
+		if diff:
+			frappe.db.set_value("Custom Field", name, diff)
+
+
+def ensure_order_fields():
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	order, items = order_fields(), item_fields()
+	create_custom_fields({"Sales Order": order, "Sales Order Item": items}, ignore_validate=True)
+	_sync_custom_fields("Sales Order", order)
+	_sync_custom_fields("Sales Order Item", items)
+	# Постачальник у рядку — це і є «склад» з таблиць; менеджер вибирає його постійно.
+	_set_property("Sales Order Item", "supplier", "label", "Постачальник (склад)", "Data")
+	for fieldname in HIDDEN_STANDARD_ITEM_FIELDS:
+		if frappe.get_meta("Sales Order Item").get_field(fieldname):
+			_set_property("Sales Order Item", fieldname, "permlevel", LVL_COST, "Int")
+	for doctype in ("Sales Order", "Sales Order Item"):
+		frappe.clear_cache(doctype=doctype)
+
+
+def _set_property(doctype, fieldname, prop, value, property_type):
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	current = frappe.get_meta(doctype).get_field(fieldname).get(prop)
+	if str(current or "") == str(value or ""):
+		return
+	make_property_setter(doctype, fieldname, prop, value, property_type, validate_fields_for_doctype=False)
+
+
+def ensure_order_permissions():
+	"""Створює Custom DocPerm для трьох ролей за ORDER_PERMS; зайві дозволи ролей прибирає."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	existing = {
+		(r.role, r.permlevel)
+		for r in frappe.get_all("Custom DocPerm", filters={"parent": "Sales Order"}, fields=["role", "permlevel"])
+	}
+	for level, roles in ORDER_PERMS.items():
+		for role in ORDER_ROLES:
+			wanted = roles.get(role)
+			if wanted is None and (role, level) not in existing:
+				continue
+			wanted = wanted or set()
+			add_permission("Sales Order", role, level)
+			for ptype in PTYPES:
+				update_permission_property("Sales Order", role, level, ptype, 1 if ptype in wanted else 0)
+	frappe.clear_cache(doctype="Sales Order")
+
+
+def ensure_order_base():
+	ensure_order_fields()
+	ensure_order_permissions()
