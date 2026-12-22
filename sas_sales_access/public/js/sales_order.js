@@ -277,20 +277,27 @@ frappe.ui.form.on("Sales Order Item", {
 	sas_extra_cost(frm) { sas_schedule_preview(frm); },
 	items_remove(frm) { sas_schedule_preview(frm); },
 	// R-53: вибрана позиція одразу отримує ціни, валюти і курси (сервер при збереженні рахує те саме).
+	// ERPNext після вибору позиції ще кілька разів перераховує рядок (ціна з прайс-листа = 0, одиниці виміру, склад),
+	// тож наші значення застосовуємо кілька разів — доки ERPNext не закінчить і числа не «встануть».
 	item_code(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		if (!row.item_code || !frm.doc.sas_supplier) return;
+		const code = row.item_code;
 		frappe.call({
 			method: "sas_sales_access.order_logic.row_defaults",
-			args: { item_code: row.item_code, supplier: frm.doc.sas_supplier, direction: frm.doc.sas_direction, on_date: frm.doc.transaction_date },
+			args: { item_code: code, supplier: frm.doc.sas_supplier, direction: frm.doc.sas_direction, on_date: frm.doc.transaction_date },
+			error: () => frappe.show_alert({ message: __("Не вдалося підтягнути ціни позиції"), indicator: "orange" }),
 		}).then((r) => {
 			const vals = r.message || {};
-			// ERPNext теж підтягує дані позиції і може скинути ціну — застосовуємо наші значення, коли всі запити завершились
-			frappe.after_ajax(() => setTimeout(() => {
+			const apply = () => {
+				const cur = locals[cdt] && locals[cdt][cdn];
+				if (!cur || cur.item_code !== code) return;
 				Object.entries(vals).forEach(([field, value]) => {
-					if (value !== null && value !== undefined) frappe.model.set_value(cdt, cdn, field, value);
+					if (value === null || value === undefined) return;
+					if (cur[field] !== value) frappe.model.set_value(cdt, cdn, field, value);
 				});
-			}, 100));
+			};
+			frappe.after_ajax(() => [150, 700, 1600].forEach((ms) => setTimeout(apply, ms)));
 		});
 	},
 	// змінили РРЦ — автоціна для клієнта перераховується, якщо її не правили вручну
