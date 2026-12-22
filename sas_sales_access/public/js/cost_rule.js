@@ -94,7 +94,7 @@ frappe.ui.form.on("SAS Cost Rule", {
 			const rows = Object.entries(vars).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("");
 			frm.fields_dict.help_html.$wrapper.html(
 				`<details><summary>Пояснення змінних і приклади</summary><table class="table table-sm"><tbody>${rows}</tbody></table>
-				<p class="text-muted">Приклади: <code>(метраж if метраж else к_сть) * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>max(сума_клієнта - витрати_до_цього, 0)</code> · <code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code>. Ділення на нуль дає 0.</p></details>`,
+				<p class="text-muted">Приклади: <code>к_сть * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>max(сума_клієнта - витрати_до_цього, 0)</code> · <code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code>. Ділення на нуль дає 0.</p></details>`,
 			);
 			frm.__sas_vars = vars;
 		});

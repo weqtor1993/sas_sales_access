@@ -86,7 +86,7 @@ class TestOrderFields(IntegrationTestCase):
 	def test_item_fields_permlevels_and_hidden_standard_profit(self):
 		for name in ("sas_price_supplier", "sas_price_currency", "sas_extra_cost", "sas_price_in_usd"):
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), of.LVL_COST, name)
-		for name in ("sas_weld_amount", "sas_delivery_amount", "sas_price_client"):
+		for name in ("sas_delivery_amount", "sas_price_client"):
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), 0, name)
 		for name in of.HIDDEN_STANDARD_ITEM_FIELDS:
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), of.LVL_COST, name)

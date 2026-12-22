@@ -44,17 +44,10 @@ class TestOrderLogic(IntegrationTestCase):
 			if "Вторинка" in name:
 				self.assertEqual(kind, ol.CALC_STANDARD, name)
 
-	def test_saw_fields_cleared_outside_saw_direction(self):
-		doc = _order(cost_center=None, sas_eur_usd=1.2, items=[_dict(sas_length_m=3, sas_total_m=6)])
+	def test_window_coefficient_cleared_outside_window_direction(self):
+		doc = _order(cost_center=None, sas_eur_usd=1.2, items=[_dict()])
 		ol._clear_foreign_direction_fields(doc)
-		self.assertEqual(doc["items"][0].sas_length_m, 0)
 		self.assertEqual(doc.sas_eur_usd, 0)
-
-	def test_saw_direction_keeps_length(self):
-		with patch.object(ol, "calc_type", return_value=ol.CALC_SAW):
-			doc = _order(items=[_dict(sas_length_m=3, sas_total_m=6)])
-			ol._clear_foreign_direction_fields(doc)
-		self.assertEqual(doc["items"][0].sas_length_m, 3)
 
 	# --- адреса ---
 

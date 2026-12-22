@@ -149,12 +149,8 @@ ORDER_ROWS = [
 
 ITEM_ROWS = [
 	_sec("sas_line_sec", "Позиція SAS"),
-	_f("sas_length_m", "Довжина пили, м", "Float", precision="4"),
-	_f("sas_total_m", "Метраж, м", "Float", precision="4", read_only=1),
 	_f("sas_price_client", "Ціна клієнта (підказка; за метр для пил)", "Float", precision="4"),
 	_col("sas_line_col"),
-	_f("sas_weld", "Зварка", "Check", default="1"),
-	_f("sas_weld_amount", "Ціна зварки", "Currency"),
 	_f("sas_delivery_amount", "Доставка", "Currency"),
 
 	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
@@ -167,7 +163,10 @@ ITEM_ROWS = [
 
 # Поля, яких більше немає (R-44): пакування і заточка — окремі товари; комісія за переказ — правило витрат.
 REMOVED_ORDER_FIELDS = ("sas_transfer_pct", "sas_transfer_amount")
-REMOVED_ITEM_FIELDS = ("sas_pack_amount", "sas_sharpen", "sas_sharpen_amount")
+REMOVED_ITEM_FIELDS = (
+	"sas_pack_amount", "sas_sharpen", "sas_sharpen_amount",
+	"sas_length_m", "sas_total_m", "sas_weld", "sas_weld_amount",  # R-49: спайка і полотно — окремі рядки
+)
 
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
 HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
@@ -177,7 +176,7 @@ COST_CENTER_FIELDS = [
 	{
 		"fieldname": "sas_calc_type", "label": "Тип розрахунку замовлень", "fieldtype": "Select",
 		"options": "\nстандартний\nпили\nвіконка", "insert_after": "cost_center_name",
-		"description": "Стандартний — вторинка; пили — довжина, метраж, спайка (первинка); віконка — партія, коефіцієнт € → $.",
+		"description": "Стандартний — вторинка; пили — первинка (кнопка «Стрічкове полотно»); віконка — партія, коефіцієнт € → $.",
 	}
 ]
 

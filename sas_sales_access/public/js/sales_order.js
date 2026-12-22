@@ -1,6 +1,7 @@
 // TZ-07 T4.2 (R-44): вигляд замовлення за типом розрахунку напрямку, кнопка «Виписати рахунок»,
 // підстановка одержувача з картки клієнта.
-const SAS_SAW_COLUMNS = ["sas_length_m", "sas_total_m", "sas_weld", "sas_weld_amount"];
+const SAS_SAW_BUTTON = "Стрічкове полотно";
+const SAS_SAW_GROUP = "Стрічкові пили";
 const SAS_WINDOW_COLUMNS = ["sas_price_in_usd"];
 const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_batch_no", "sas_batch_profit", "sas_eur_usd", "sas_eur_usd_actual", "sas_transfer_pct_actual"];
 
@@ -9,12 +10,59 @@ function sas_apply_calc_type(frm) {
 	const apply = (kind) => {
 		const saw = kind === "пили";
 		const win = kind === "віконка";
-		frm.fields_dict.items.grid.set_column_disp(SAS_SAW_COLUMNS, saw);
+		frm.remove_custom_button(__(SAS_SAW_BUTTON));
+		if (saw && frm.doc.docstatus === 0 && frm.doc.sas_payment_status !== "оплачено") {
+			frm.add_custom_button(__(SAS_SAW_BUTTON), () => sas_saw_dialog(frm));
+		}
 		frm.fields_dict.items.grid.set_column_disp(SAS_WINDOW_COLUMNS, win);
 		SAS_WINDOW_FIELDS.forEach((f) => frm.toggle_display(f, win));
 	};
 	if (!cc) return apply("стандартний");
 	frappe.db.get_value("Cost Center", cc, "sas_calc_type").then((r) => apply((r.message || {}).sas_calc_type || "стандартний"));
+}
+
+// R-49: кнопка-помічник. Додає лише рядки полотна (кількість = штук × довжина, в метрах);
+// спайку менеджер додає вручну окремим рядком (товар «Спайка …»). Ціни з прайсу підставляє сервер при збереженні.
+function sas_saw_dialog(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __(SAS_SAW_BUTTON),
+		size: "large",
+		fields: [
+			{
+				fieldname: "saws", fieldtype: "Table", label: __("Полотно"), cannot_add_rows: false, in_place_edit: true,
+				data: [],
+				fields: [
+					{
+						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 4,
+						get_query: () => ({ filters: { item_group: SAS_SAW_GROUP } }),
+					},
+					{ fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 2 },
+					{ fieldname: "pieces", fieldtype: "Int", label: __("Штук"), in_list_view: 1, reqd: 1, columns: 1, default: 1 },
+					{ fieldname: "length", fieldtype: "Float", label: __("Довжина, м"), in_list_view: 1, reqd: 1, columns: 1 },
+				],
+			},
+			{ fieldname: "hint", fieldtype: "HTML", options: `<p class="text-muted">${__("Кількість у рядку = штук × довжина (метри). Спайку додайте окремим рядком вручну.")}</p>` },
+		],
+		primary_action_label: __("Додати в замовлення"),
+		primary_action(values) {
+			const rows = (values.saws || []).filter((r) => r.item_code && r.pieces > 0 && r.length > 0);
+			if (!rows.length) {
+				frappe.msgprint(__("Додайте хоча б один рядок: полотно, постачальник, штук і довжина."));
+				return;
+			}
+			(frm.doc.items || []).filter((r) => !r.item_code).forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
+			rows.forEach((r) => {
+				const row = frm.add_child("items");
+				frappe.model.set_value(row.doctype, row.name, "item_code", r.item_code).then(() => {
+					frappe.model.set_value(row.doctype, row.name, "supplier", r.supplier);
+					frappe.model.set_value(row.doctype, row.name, "qty", flt(r.pieces) * flt(r.length));
+				});
+			});
+			frm.refresh_field("items");
+			dialog.hide();
+		},
+	});
+	dialog.show();
 }
 
 function sas_toggle_address(frm) {

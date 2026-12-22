@@ -30,8 +30,6 @@ VAT_HELPERS = {d.PAY_VAT_OMIKS: "Омікс", d.PAY_VAT_ALLTECH: "Аллтех"}
 VARIABLES = {
 	"сума_клієнта": "сума клієнта за рядок, грн (її вписує менеджер)",
 	"к_сть": "кількість",
-	"довжина": "довжина пили, м (0 у напрямках без пил)",
-	"метраж": "довжина × к-сть для пил (0 в інших напрямках)",
 	"ціна_входу": "ціна дилера (вхід) за одиницю чи метр, у валюті прайсу (€ або грн)",
 	"ціна_клієнта": "ціна клієнта за одиницю чи метр (підказка з прайсу)",
 	"курс_входу": "курс менеджера для ціни входу: 1, якщо ціна в гривнях, інакше курс менеджера рядка",
@@ -39,7 +37,6 @@ VARIABLES = {
 	"курс_клієнта": "курс клієнта рядка",
 	"курс_usd": "курс менеджера USD (потрібен у віконці)",
 	"коеф_євро_долар": "коефіцієнт € → $ із запасом (лише віконка, інакше 0)",
-	"спайка": "сума спайки з прайсу, грн (0, якщо зварку не обрано)",
 	"доставка": "доставка з рядка, грн",
 	"дод_витрати": "додаткові витрати з рядка, грн",
 	"новапей_відсоток": "% NovaPay з «Налаштувань курсів» (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — множте на накладний_платіж",
@@ -181,16 +178,14 @@ def row_variables(doc, row, on_date):
 
 	method = doc.get("sas_payment_method") or ""
 	terms = _terms(row.get("supplier"), on_date)
-	length = flt(row.get("sas_length_m"))
 	qty = flt(row.get("qty"))
-	basis = flt(row.get("sas_total_m")) if length else qty
 	currency = row.get("sas_price_currency") or row.get("sas_rate_currency") or "EUR"
 	rate_manager = flt(row.get("sas_rate_manager"))
 	fx = 1.0 if currency == "UAH" else rate_manager
 	eur_usd = flt(doc.get("sas_eur_usd"))
 	rate_usd = 0.0
 	if eur_usd:
-		direction = row.get("cost_center") or doc.get("cost_center")
+		direction = doc.get("cost_center") or row.get("cost_center")  # напрямок замовлення важливіший за рядок
 		rate_usd = flt((rates.resolve("USD", row.get("supplier"), direction, on_date) or {}).get("manager"))
 	price = flt(row.get("sas_price_supplier"))
 	reserve = flt((terms or {}).get("reserve_pct")) / 100
@@ -201,8 +196,6 @@ def row_variables(doc, row, on_date):
 		"новапей_відсоток": novapay_pct() / 100,
 		"сума_клієнта": flt(row.get("amount")),
 		"к_сть": qty,
-		"довжина": length,
-		"метраж": flt(row.get("sas_total_m")) if length else 0.0,
 		"ціна_входу": price,
 		"ціна_клієнта": flt(row.get("sas_price_client")),
 		"курс_входу": fx,
@@ -210,7 +203,6 @@ def row_variables(doc, row, on_date):
 		"курс_клієнта": flt(row.get("sas_rate_client")),
 		"курс_usd": rate_usd,
 		"коеф_євро_долар": eur_usd,
-		"спайка": flt(row.get("sas_weld_amount")) if row.get("sas_weld") else 0.0,
 		"доставка": flt(row.get("sas_delivery_amount")),
 		"дод_витрати": flt(row.get("sas_extra_cost")),
 		"закладений_відсоток": reserve,
@@ -257,7 +249,7 @@ def row_costs(doc, row, on_date):
 
 	Два проходи: спершу формули з `пдв` = 0, потім `пдв` рахується від одержаних витрат і формули рахуються знову."""
 	values, vat = row_variables(doc, row, on_date)
-	direction = row.get("cost_center") or doc.get("cost_center")
+	direction = doc.get("cost_center") or row.get("cost_center")  # напрямок замовлення важливіший за рядок
 	rules = find_rules(row.get("supplier"), direction, doc.get("sas_payment_method"), on_date)
 	lines = _run_rules(rules, values)
 	if (vat[0] or vat[2]) and any(r.mode == MODE_FORMULA and "пдв" in (r.formula or "") for r in rules):
@@ -286,11 +278,9 @@ def _price_for(item_code, supplier, on_date):
 
 
 def fill_row_defaults(doc, row, on_date):
-	"""Порожні поля рядка: метраж, ціна дилера (знімок з прайсу), підказка ціни клієнта.
+	"""Порожні поля рядка: ціна дилера (знімок з прайсу), підказка ціни клієнта.
 
 	Ручні значення не перезаписуються. Без знижок (їх додасть калькулятор, етап 8)."""
-	if row.get("sas_length_m"):
-		row.sas_total_m = flt(row.sas_length_m) * flt(row.qty)
 	if not (row.get("item_code") and row.get("supplier")):
 		return
 	price = _price_for(row.item_code, row.supplier, on_date)

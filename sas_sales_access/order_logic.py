@@ -107,12 +107,8 @@ def _set_purchase_no(doc):
 
 
 def _clear_foreign_direction_fields(doc):
-	"""Поля пил у «стандартному» напрямку і коефіцієнт віконки в інших напрямках не зберігаються."""
+	"""Коефіцієнт віконки в інших напрямках не зберігається."""
 	kind = calc_type(doc.get("cost_center"))
-	if kind != CALC_SAW:
-		for row in doc.get("items") or []:
-			row.sas_length_m = 0
-			row.sas_total_m = 0
 	if kind != CALC_WINDOW:
 		doc.sas_eur_usd = 0
 	elif not doc.get("sas_eur_usd"):

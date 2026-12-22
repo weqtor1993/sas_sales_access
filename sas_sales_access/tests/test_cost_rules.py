@@ -112,15 +112,20 @@ class TestCostRules(IntegrationTestCase):
 	# --- основна формула «Витрати замовлення» ---
 
 	def test_main_formula_sums_all_parts(self):
-		row = _row(qty=2, sas_length_m=3, sas_total_m=6, sas_price_supplier=10, sas_weld=1, sas_weld_amount=40,
-			sas_delivery_amount=25, sas_extra_cost=5)
-		self.assertEqual(self._costs(row)[MAIN], 130.0)  # 6 м × 10 + 40 + 25 + 5
+		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5)
+		self.assertEqual(self._costs(row)[MAIN], 90.0)  # 6 м × 10 + 25 + 5
+
+	def test_saw_and_weld_are_separate_rows_with_same_costs_as_before(self):
+		# R-49: полотно (штук × довжина = метри) і спайка (штук) — звичайні рядки; сума витрат та сама, що давала стара формула
+		# (метраж × ціна_входу + спайка): 3 пили × 2 м × 2,33 € + 3 шви × 1,1 € за курсом 50
+		saw = _row(qty=6, sas_price_supplier=2.33, sas_price_currency="EUR", sas_rate_manager=50, amount=0)
+		weld = _row(item_code="Спайка звичайна", qty=3, sas_price_supplier=1.1, sas_price_currency="EUR", sas_rate_manager=50, amount=0)
+		order = _order([saw, weld])
+		cr.apply_costs(order)
+		self.assertEqual(order.sas_cost_total, round(6 * 2.33 * 50 + 3 * 1.1 * 50, 2))  # 699 + 165 = 864
 
 	def test_service_without_length_uses_quantity(self):
 		self.assertEqual(self._costs(_row(qty=3, sas_price_supplier=10))[MAIN], 30.0)
-
-	def test_weld_ignored_when_unchecked(self):
-		self.assertEqual(self._costs(_row(sas_weld=0, sas_weld_amount=40))[MAIN], 20.0)  # лише закупівля 2 × 10
 
 	def test_foreign_currency_uses_manager_rate(self):
 		row = _row(qty=3, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50)
