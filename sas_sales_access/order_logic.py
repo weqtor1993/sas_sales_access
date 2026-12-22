@@ -215,3 +215,36 @@ def saw_item_query(doctype, txt, searchfield, start, page_len, filters):
 		{"group": SAW_GROUP, "today": frappe.utils.nowdate(), "supplier": supplier, "like": like,
 			"start": cint(start), "len": cint(page_len) or 20},
 	)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def saw_weld_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Спайки (група «Спайка»), які мають поточну ціну у вибраного постачальника (filters.supplier)."""
+	supplier = (filters or {}).get("supplier") if isinstance(filters, dict) else None
+	if not supplier:
+		return []
+	like = f"%{txt}%"
+	return frappe.db.sql(
+		"""select distinct i.name, i.item_name from `tabItem Price` ip join `tabItem` i on i.name = ip.item_code
+		where ip.buying = 1 and ip.supplier = %(supplier)s and i.item_group = 'Спайка'
+		and (ip.valid_from is null or ip.valid_from <= %(today)s) and (ip.valid_upto is null or ip.valid_upto >= %(today)s)
+		and (i.name like %(like)s or i.item_name like %(like)s) order by i.name limit %(start)s, %(len)s""",
+		{"supplier": supplier, "today": frappe.utils.nowdate(), "like": like, "start": cint(start), "len": cint(page_len) or 20},
+	)
+
+
+@frappe.whitelist()
+def get_saw_weld(item_code, supplier):
+	"""Спайка, пов'язана з поточною ціною полотна у постачальника (порожньо, якщо не задано або постачальник недоступний)."""
+	limits = _supplier_limits()
+	if not item_code or not supplier or (limits is not None and supplier not in limits):
+		return ""
+	today = frappe.utils.nowdate()
+	rows = frappe.db.sql(
+		"""select sas_weld_item from `tabItem Price` where item_code = %s and supplier = %s and buying = 1
+		and (valid_from is null or valid_from <= %s) and (valid_upto is null or valid_upto >= %s)
+		order by valid_from desc limit 1""",
+		(item_code, supplier, today, today),
+	)
+	return (rows[0][0] if rows else "") or ""

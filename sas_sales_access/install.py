@@ -507,7 +507,8 @@ ITEM_PRICE_CUSTOM_FIELDS = [
     {"fieldname": "sas_rrp", "label": "РРЦ (вихід клієнту)", "fieldtype": "Float", "precision": "4", "insert_after": "sas_price_section"},
     {"fieldname": "sas_rrp_currency", "label": "Валюта РРЦ", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_rrp"},
     {"fieldname": "sas_price_col", "fieldtype": "Column Break", "insert_after": "sas_rrp_currency"},
-    {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_price_col"},
+    {"fieldname": "sas_weld_item", "label": "Спайка (додається до полотна)", "fieldtype": "Link", "options": "Item", "insert_after": "sas_price_col"},
+    {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_weld_item"},
     {"fieldname": "sas_confirmed_on", "label": "Підтверджено постачальником", "fieldtype": "Date", "insert_after": "sas_source"},
     {"fieldname": "sas_is_stale", "label": "Застаріла", "fieldtype": "Check", "read_only": 1, "default": "0", "insert_after": "sas_confirmed_on", "in_standard_filter": 1},
 ]

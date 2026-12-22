@@ -152,6 +152,7 @@ ITEM_ROWS = [
 	_f("sas_price_client", "Ціна клієнта (підказка; за метр для пил)", "Float", precision="4"),
 	_col("sas_line_col"),
 	_f("sas_delivery_amount", "Доставка", "Currency"),
+	_f("sas_pair_key", "Ключ пари полотно — спайка", "Data", hidden=1, no_copy=1, print_hide=1),
 
 	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
 	_f("sas_price_supplier", "Ціна дилера (знімок)", "Float", LVL_COST, precision="4"),

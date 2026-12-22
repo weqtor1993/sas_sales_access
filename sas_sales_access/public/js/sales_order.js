@@ -16,54 +16,138 @@ function sas_apply_calc_type(frm) {
 	frappe.db.get_value("Cost Center", cc, "sas_calc_type").then((r) => apply((r.message || {}).sas_calc_type || "стандартний"));
 }
 
-// R-49: кнопка-помічник. Додає лише рядки полотна (кількість = штук × довжина, в метрах);
-// спайку менеджер додає вручну окремим рядком (товар «Спайка …»). Ціни з прайсу підставляє сервер при збереженні.
-function sas_saw_dialog(frm) {
+// R-49/R-50: кнопка-помічник «Додати стрічкове полотно». Діалог показує полотна, що вже є в замовленні (працює в обидва боки):
+// рядок полотна (кількість = штук × довжина, в метрах) і рядок його спайки (товар зі зв'язку на ціні полотна у постачальника,
+// кількість = штук, можна змінити). Пара рядків має спільний ключ sas_pair_key; рядки, додані вручну, діалог не чіпає.
+// Ціни з прайсу підставляє сервер при збереженні.
+async function sas_saw_rows(frm) {
+	const codes = [...new Set((frm.doc.items || []).map((r) => r.item_code).filter(Boolean))];
+	if (!codes.length) return [];
+	const saws = (await frappe.db.get_list("Item", { filters: { name: ["in", codes], item_group: SAS_SAW_GROUP }, fields: ["name"], limit: 0 })).map((r) => r.name);
+	const items = frm.doc.items || [];
+	return items.filter((r) => saws.includes(r.item_code)).map((row) => {
+		const weld = row.sas_pair_key ? items.find((w) => w.sas_pair_key === row.sas_pair_key && w.name !== row.name) : null;
+		const pieces = weld && flt(weld.qty) > 0 ? flt(weld.qty) : 1;
+		return {
+			row_name: row.name, key: row.sas_pair_key || "", weld_row: weld ? weld.name : "",
+			supplier: row.supplier, item_code: row.item_code, pieces, length: flt(row.qty) / pieces,
+			weld_item: weld ? weld.item_code : "", weld_qty: weld ? flt(weld.qty) : 0,
+		};
+	});
+}
+
+async function sas_fill_row(row, vals) {
+	const set = (field, value) => frappe.model.set_value(row.doctype, row.name, field, value);
+	if (vals.item_code !== undefined && row.item_code !== vals.item_code) await set("item_code", vals.item_code);
+	if (vals.supplier !== undefined && row.supplier !== vals.supplier) await set("supplier", vals.supplier);
+	if (vals.qty !== undefined && flt(row.qty) !== flt(vals.qty)) await set("qty", vals.qty);
+	if (vals.key !== undefined && row.sas_pair_key !== vals.key) await set("sas_pair_key", vals.key);
+}
+
+function sas_remove_row(frm, name) {
+	const grid_row = frm.fields_dict.items.grid.grid_rows_by_docname[name];
+	if (grid_row) grid_row.remove();
+	else frappe.model.clear_doc("Sales Order Item", name);
+}
+
+async function sas_apply_saw_rows(frm, existing, rows, keep) {
+	// прибрані в діалозі полотна разом зі спайкою
+	for (const old of existing) {
+		if (keep.has(old.row_name)) continue;
+		if (old.weld_row) sas_remove_row(frm, old.weld_row);
+		sas_remove_row(frm, old.row_name);
+	}
+	(frm.doc.items || []).filter((r) => !r.item_code).forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
+	for (const r of rows) {
+		const key = r.key || frappe.utils.get_random(10);
+		const saw_qty = flt(r.pieces) * flt(r.length);
+		const saw = r.row_name ? locals["Sales Order Item"][r.row_name] : frm.add_child("items");
+		await sas_fill_row(saw, { item_code: r.item_code, supplier: r.supplier, qty: saw_qty, key });
+		if (r.weld_item && flt(r.weld_qty) > 0) {
+			const weld = r.weld_row ? locals["Sales Order Item"][r.weld_row] : frm.add_child("items");
+			await sas_fill_row(weld, { item_code: r.weld_item, supplier: r.supplier, qty: flt(r.weld_qty), key });
+		} else if (r.weld_row) {
+			sas_remove_row(frm, r.weld_row);
+		}
+	}
+	frm.refresh_field("items");
+}
+
+async function sas_saw_dialog(frm) {
+	const existing = await sas_saw_rows(frm);
 	const dialog = new frappe.ui.Dialog({
 		title: __(SAS_SAW_BUTTON),
-		size: "large",
+		size: "extra-large",
 		fields: [
 			{
 				fieldname: "saws", fieldtype: "Table", label: __("Полотно"), cannot_add_rows: false, in_place_edit: true,
-				data: [],
+				data: existing,
 				fields: [
 					{
-						fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 3,
+						fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 2,
 						// лише постачальники полотна; менеджер бачить своїх (права на сервері)
 						get_query: () => ({ query: "sas_sales_access.order_logic.saw_supplier_query" }),
 						onchange() {
-							if (this.doc && this.doc.item_code) this.doc.item_code = "";
+							if (!this.doc) return;
+							this.doc.item_code = "";
+							this.doc.weld_item = "";
+							this.grid_row.refresh_field("item_code");
+							this.grid_row.refresh_field("weld_item");
 						},
 					},
 					{
-						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 4,
+						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 3,
 						// поки не вибрано постачальника — поле недоступне; далі лише полотна цього постачальника
 						read_only_depends_on: "eval:!doc.supplier",
 						get_query: (doc) => ({ query: "sas_sales_access.order_logic.saw_item_query", filters: { supplier: (doc || {}).supplier || "" } }),
+						onchange() {
+							const doc = this.doc, grid_row = this.grid_row;
+							if (!doc || !doc.item_code) return;
+							// спайка зі зв'язку на ціні полотна у цього постачальника
+							frappe.call({
+								method: "sas_sales_access.order_logic.get_saw_weld",
+								args: { item_code: doc.item_code, supplier: doc.supplier },
+							}).then((r) => {
+								doc.weld_item = r.message || "";
+								doc.weld_qty = doc.weld_item ? flt(doc.pieces) : 0;
+								grid_row.refresh_field("weld_item");
+								grid_row.refresh_field("weld_qty");
+							});
+						},
 					},
-					{ fieldname: "pieces", fieldtype: "Int", label: __("Штук"), in_list_view: 1, reqd: 1, columns: 1, default: 1 },
+					{
+						fieldname: "pieces", fieldtype: "Int", label: __("Штук"), in_list_view: 1, reqd: 1, columns: 1, default: 1,
+						onchange() {
+							if (this.doc && this.doc.weld_item) {
+								this.doc.weld_qty = flt(this.doc.pieces);
+								this.grid_row.refresh_field("weld_qty");
+							}
+						},
+					},
 					{ fieldname: "length", fieldtype: "Float", label: __("Довжина, м"), in_list_view: 1, reqd: 1, columns: 1 },
+					{
+						fieldname: "weld_item", fieldtype: "Link", options: "Item", label: __("Спайка"), in_list_view: 1, columns: 2,
+						read_only_depends_on: "eval:!doc.supplier",
+						get_query: (doc) => ({ query: "sas_sales_access.order_logic.saw_weld_query", filters: { supplier: (doc || {}).supplier || "" } }),
+					},
+					{ fieldname: "weld_qty", fieldtype: "Float", label: __("К-сть спайок"), in_list_view: 1, columns: 1 },
+					{ fieldname: "row_name", fieldtype: "Data", hidden: 1 },
+					{ fieldname: "key", fieldtype: "Data", hidden: 1 },
+					{ fieldname: "weld_row", fieldtype: "Data", hidden: 1 },
 				],
 			},
-			{ fieldname: "hint", fieldtype: "HTML", options: `<p class="text-muted">${__("Кількість у рядку = штук × довжина (метри). Спайку додайте окремим рядком вручну.")}</p>` },
+			{ fieldname: "hint", fieldtype: "HTML", options: `<p class="text-muted">${__("Кількість полотна = штук × довжина (метри). Спайка підставляється зі зв'язку на ціні полотна, її можна змінити чи прибрати; її кількість за замовчуванням дорівнює кількості штук. Рядки, додані в замовлення вручну, діалог не змінює.")}</p>` },
 		],
-		primary_action_label: __("Додати в замовлення"),
-		primary_action(values) {
-			const rows = (values.saws || []).filter((r) => r.item_code && r.pieces > 0 && r.length > 0);
-			if (!rows.length) {
-				frappe.msgprint(__("Додайте хоча б один рядок: полотно, постачальник, штук і довжина."));
+		primary_action_label: __("Застосувати до замовлення"),
+		async primary_action(values) {
+			const rows = (values.saws || []).filter((r) => r.item_code && flt(r.pieces) > 0 && flt(r.length) > 0);
+			if (!rows.length && !existing.length) {
+				frappe.msgprint(__("Додайте хоча б один рядок: постачальник, полотно, штук і довжина."));
 				return;
 			}
-			(frm.doc.items || []).filter((r) => !r.item_code).forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
-			rows.forEach((r) => {
-				const row = frm.add_child("items");
-				frappe.model.set_value(row.doctype, row.name, "item_code", r.item_code).then(() => {
-					frappe.model.set_value(row.doctype, row.name, "supplier", r.supplier);
-					frappe.model.set_value(row.doctype, row.name, "qty", flt(r.pieces) * flt(r.length));
-				});
-			});
-			frm.refresh_field("items");
 			dialog.hide();
+			// рядок, який у діалозі лишили неповним, не чіпаємо (видаляється лише прибраний з таблиці)
+			await sas_apply_saw_rows(frm, existing, rows, new Set((values.saws || []).map((r) => r.row_name).filter(Boolean)));
 		},
 	});
 	dialog.show();

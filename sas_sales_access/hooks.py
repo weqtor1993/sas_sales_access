@@ -24,6 +24,8 @@ doctype_js = {
     "SAS Cost Rule": "public/js/cost_rule.js",
     # TZ-07 T4.2: вигляд за напрямком, кнопка «Виписати рахунок», підстановка одержувача.
     "Sales Order": "public/js/sales_order.js",
+    # TZ-07 R-50: застаріла ціна, вибір спайки до полотна.
+    "Item Price": "public/js/item_price.js",
 }
 
 # Пункти «Імпорт» у меню «Додати клієнта» списку Клієнти (TZ-02 §2, T08):

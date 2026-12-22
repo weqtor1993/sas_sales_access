@@ -159,3 +159,40 @@ class TestSawPicker(IntegrationTestCase):
 		frappe.set_user(email)
 		self.assertEqual(self._suppliers(), {own})
 		self.assertEqual(ol.saw_item_query("Item", "", "name", 0, 20, {"supplier": foreign}), [])
+
+
+class TestSawWeldLink(IntegrationTestCase):
+	"""R-50: зв'язок «полотно → спайка» на ціні полотна у постачальника."""
+
+	def setUp(self):
+		self.addCleanup(frappe.db.rollback)
+
+	def test_all_saw_prices_have_a_weld_from_same_supplier(self):
+		rows = frappe.db.sql(
+			"""select ip.item_code, ip.supplier, ip.sas_weld_item from `tabItem Price` ip join `tabItem` i on i.name = ip.item_code
+			where i.item_group = %s and ip.buying = 1 and ip.valid_upto is null and ifnull(ip.supplier, '') != ''""", ol.SAW_GROUP,
+			as_dict=True,
+		)
+		self.assertGreater(len(rows), 300)
+		self.assertTrue(all(r.sas_weld_item for r in rows), "є полотна без спайки")
+		for supplier in {r.supplier for r in rows}:
+			offered = {x[0] for x in ol.saw_weld_query("Item", "", "name", 0, 50, {"supplier": supplier})}
+			self.assertTrue({r.sas_weld_item for r in rows if r.supplier == supplier} <= offered, supplier)
+
+	def test_weld_default_for_saw(self):
+		self.assertEqual(ol.get_saw_weld("Armoth GTS 35x1,0 roh", "Омікс"), "Спайка звичайна")
+		self.assertEqual(ol.get_saw_weld("Armoth GTS 35x1,0 roh", ""), "")
+
+	def test_weld_list_limited_to_supplier(self):
+		fesyuk = {x[0] for x in ol.saw_weld_query("Item", "", "name", 0, 50, {"supplier": "Фесюк"})}
+		self.assertEqual(fesyuk, {"Спайка звичайна"})
+		self.assertEqual(ol.saw_weld_query("Item", "", "name", 0, 50, {"supplier": ""}), [])
+
+	def test_link_must_be_weld_with_price_from_same_supplier(self):
+		price = frappe.get_doc("Item Price", {"item_code": "Armoth GTS 35x1,0 roh", "supplier": "Омікс", "valid_upto": ["is", "not set"]})
+		price.sas_weld_item = "Armoth GTS 35x1,0 roh"  # не спайка
+		with self.assertRaises(frappe.ValidationError):
+			price.save()
+		price.sas_weld_item = "Спайка Wood-Mizer"  # спайка, але ціни в Омікса немає
+		with self.assertRaises(frappe.ValidationError):
+			price.save()

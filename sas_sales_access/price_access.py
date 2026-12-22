@@ -7,6 +7,7 @@ Item: створює/змінює, якщо серед постачальник�
 """
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, getdate, nowdate
 
 FLAG = "sas_managers_edit_prices"
@@ -80,6 +81,23 @@ def supplier_on_update(doc, method=None):
 
 def item_price_validate(doc, method=None):
 	doc.sas_is_stale = 1 if is_stale(doc) else 0
+	check_weld_link(doc)
+
+
+def check_weld_link(doc):
+	"""R-50: спайка до полотна — лише товар групи «Спайка», що має поточну ціну в цього ж постачальника."""
+	weld = doc.get("sas_weld_item")
+	if not weld:
+		return
+	if frappe.db.get_value("Item", weld, "item_group") != "Спайка":
+		frappe.throw(_("«{0}» не належить до групи «Спайка»").format(weld))
+	today = nowdate()
+	if not frappe.db.sql(
+		"""select 1 from `tabItem Price` where item_code = %s and supplier = %s and buying = 1
+		and (valid_from is null or valid_from <= %s) and (valid_upto is null or valid_upto >= %s) limit 1""",
+		(weld, doc.get("supplier"), today, today),
+	):
+		frappe.throw(_("У постачальника {0} немає ціни на «{1}» — спершу додайте її").format(doc.get("supplier"), weld))
 
 
 def is_stale(price, today=None):
