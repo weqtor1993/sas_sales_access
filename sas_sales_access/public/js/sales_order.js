@@ -188,6 +188,10 @@ frappe.ui.form.on("Sales Order", {
 		frm.set_query("sas_supplier", () => ({
 			query: "sas_sales_access.order_logic.order_supplier_query", filters: { direction: frm.doc.sas_direction || "" },
 		}));
+		// лише позиції вибраного постачальника (R-53)
+		frm.set_query("item_code", "items", () => ({
+			query: "sas_sales_access.order_logic.supplier_item_query", filters: { supplier: frm.doc.sas_supplier || "" },
+		}));
 		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
 		sas_toggle_address(frm);
@@ -227,6 +231,34 @@ frappe.ui.form.on("Sales Order", {
 
 // Нові рядки одразу отримують напрямок і постачальника замовлення.
 frappe.ui.form.on("Sales Order Item", {
+	// R-53: вибрана позиція одразу отримує ціни, валюти і курси (сервер при збереженні рахує те саме).
+	item_code(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (!row.item_code || !frm.doc.sas_supplier) return;
+		frappe.call({
+			method: "sas_sales_access.order_logic.row_defaults",
+			args: { item_code: row.item_code, supplier: frm.doc.sas_supplier, direction: frm.doc.sas_direction, on_date: frm.doc.transaction_date },
+		}).then((r) => {
+			const vals = r.message || {};
+			// ERPNext теж підтягує дані позиції і може скинути ціну — застосовуємо наші значення, коли всі запити завершились
+			frappe.after_ajax(() => setTimeout(() => {
+				Object.entries(vals).forEach(([field, value]) => {
+					if (value !== null && value !== undefined) frappe.model.set_value(cdt, cdn, field, value);
+				});
+			}, 100));
+		});
+	},
+	// змінили РРЦ — автоціна для клієнта перераховується, якщо її не правили вручну
+	sas_price_client(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		const factor = ["EUR", "USD"].includes(row.sas_price_client_currency) ? flt(row.sas_rate_client) : 1;
+		if (!factor || !flt(row.sas_price_client)) return;
+		if (!flt(row.rate) || flt(row.rate) === flt(row.sas_rate_auto)) {
+			const auto = flt(flt(row.sas_price_client) * factor, 2);
+			frappe.model.set_value(cdt, cdn, "rate", auto);
+			frappe.model.set_value(cdt, cdn, "sas_rate_auto", auto);
+		}
+	},
 	items_add(frm, cdt, cdn) {
 		if (frm.doc.sas_supplier) frappe.model.set_value(cdt, cdn, "supplier", frm.doc.sas_supplier);
 		if (frm.doc.sas_direction) frappe.model.set_value(cdt, cdn, "cost_center", frm.doc.sas_direction);

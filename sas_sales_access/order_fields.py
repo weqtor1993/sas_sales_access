@@ -98,7 +98,6 @@ PICK_ROWS = [
 	_col("sas_pick_col"),
 	_f("sas_fop", "Наш ФОП", "Link", options="SAS FOP", reqd=1),
 	_f("sas_buyer_type", "Тип покупця", "Select", options=_select(d.BUYER_TYPES)),
-	_f("sas_payment_method", "Спосіб оплати", "Link", options="Mode of Payment"),
 	_col("sas_main_col"),
 	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
 	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, in_standard_filter=1),
@@ -126,6 +125,7 @@ FLOW_ROWS = [
 	# усі статуси — в одному блоці (так звикли в таблицях)
 	_sec("sas_status_sec", "Статуси"),
 	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
+	_f("sas_payment_method", "Спосіб оплати", "Link", options="Mode of Payment"),
 	_f("sas_docs_status", "Статус документів", "Select", options=_select(d.DOCS_STATUSES), allow_on_submit=1),
 	_col("sas_status_col"),
 	_f("sas_delivery_status", "Статус доставки", "Select", options=_select(d.DELIVERY_STATUSES, blank=False), default=d.DELIVERY_STATUSES[0], allow_on_submit=1, in_standard_filter=1),
@@ -154,7 +154,8 @@ FLOW_ROWS = [
 	_f("sas_salary_payout", "Виплата ЗП", "Link", LVL_DIR_WRITE, options="SAS Salary Payout", read_only=1, allow_on_submit=1),
 ]
 
-# Окрема вкладка «Звірки» (бухгалтер): вкладку бачать лише ті, хто має доступ до рівня 1.
+# Окрема вкладка «Звірки» (бухгалтер) — друга після «Деталі»; її бачать лише директор і бухгалтер (рівень доступу 1).
+TAB_ANCHOR = "pricing_rules"  # останнє поле вкладки «Деталі»
 TAB_ROWS = [
 	("sas_order_tab", "Звірки", "Tab Break", {"permlevel": LVL_DIR_ACC}),
 	_sec("sas_reconcile_sec", "Звірка (бухгалтер)", LVL_DIR_ACC),
@@ -232,7 +233,7 @@ def order_fields():
 	"""Custom Field для Sales Order (рівень шапки)."""
 	meta = frappe.get_meta("Sales Order")
 	std = [f.fieldname for f in meta.fields if not f.fieldname.startswith("sas_")]
-	return _chain(PICK_ANCHOR, PICK_ROWS) + _chain(FLOW_ANCHOR, FLOW_ROWS) + _chain(std[-1], TAB_ROWS)
+	return _chain(PICK_ANCHOR, PICK_ROWS) + _chain(FLOW_ANCHOR, FLOW_ROWS) + _chain(TAB_ANCHOR, TAB_ROWS)
 
 
 def item_fields():
@@ -280,7 +281,20 @@ def ensure_form_layout():
 		start, end = base.index("currency_and_price_list"), base.index("ignore_pricing_rule")
 		group, rest = base[start : end + 1], base[:start] + base[end + 1 :]
 		at = rest.index("net_total") + 1
-		order = json.dumps(rest[:at] + group + rest[at:])
+		rest = rest[:at] + group + rest[at:]
+		# один блок «Податки»: вибір шаблону, таблиця податків і суми; зайві розділи приховано (властивості нижче)
+		taxes = [
+			"taxes_section", "tax_category", "taxes_and_charges", "base_total_taxes_and_charges", "total_taxes_and_charges",
+			"column_break_38", "taxes", "shipping_rule", "column_break_49", "incoterm", "named_place",
+			"section_break_40", "section_break_43", "column_break_46",
+		]
+		if all(name in rest for name in taxes):
+			rest = [name for name in rest if name not in taxes]
+			at = next(i for i, name in enumerate(base) if name == "taxes_section")  # місце за базовим порядком
+			anchor = next(name for name in reversed(base[:at]) if name in rest)
+			pos = rest.index(anchor) + 1
+			rest = rest[:pos] + taxes + rest[pos:]
+		order = json.dumps(rest)
 		current = frappe.db.get_value(
 			"Property Setter", {"doc_type": "Sales Order", "property": "field_order"}, "value"
 		)
@@ -290,11 +304,18 @@ def ensure_form_layout():
 	for fieldname, prop, value, kind in (
 		("scan_barcode", "hidden", 1, "Check"),
 		("last_scanned_warehouse", "hidden", 1, "Check"),
+		("taxes_section", "label", "Податки", "Data"),
 		("taxes_section", "collapsible", 1, "Check"),
-		("section_break_40", "label", "Податки і збори", "Data"),
-		("section_break_40", "collapsible", 1, "Check"),
-		("section_break_43", "label", "Сума податків", "Data"),
-		("section_break_43", "collapsible", 1, "Check"),
+		# не використовуємо: субпідряд, дата доставки, правило доставки, Інкотермс; порожні розділи після злиття податків
+		("is_subcontracted", "hidden", 1, "Check"),
+		("delivery_date", "hidden", 1, "Check"),
+		("shipping_rule", "hidden", 1, "Check"),
+		("incoterm", "hidden", 1, "Check"),
+		("named_place", "hidden", 1, "Check"),
+		("section_break_40", "hidden", 1, "Check"),
+		("section_break_43", "hidden", 1, "Check"),
+		("column_break_49", "hidden", 1, "Check"),
+		("column_break_46", "hidden", 1, "Check"),
 	):
 		if frappe.get_meta("Sales Order").get_field(fieldname):
 			_set_property("Sales Order", fieldname, prop, value, kind)
@@ -305,6 +326,8 @@ def ensure_form_layout():
 		_set_property("Sales Order Item", fieldname, "columns", width, "Int")
 		if label:
 			_set_property("Sales Order Item", fieldname, "label", label, "Data")
+	if frappe.get_meta("Sales Order Item").get_field("delivery_date"):
+		_set_property("Sales Order Item", "delivery_date", "hidden", 1, "Check")
 	for fieldname, (in_list, width) in GRID_RATE_FIELDS.items():
 		name = f"Sales Order Item-{fieldname}"
 		if frappe.db.exists("Custom Field", name):

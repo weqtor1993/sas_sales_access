@@ -59,6 +59,13 @@ def prepare_order(doc, method=None):
 				row.supplier = supplier
 			if direction:
 				row.cost_center = direction
+	# дата доставки не використовується, але ERPNext її вимагає
+	date = doc.get("transaction_date") or frappe.utils.nowdate()
+	if not doc.get("delivery_date"):
+		doc.delivery_date = date
+	for row in doc.get("items") or []:
+		if not row.get("delivery_date"):
+			row.delivery_date = doc.delivery_date
 	rates.fill_order_rates(doc)
 	cost_rules.fill_client_prices(doc)
 
@@ -246,6 +253,59 @@ def _supplier_limits(user=None):
 
 	allowed = {p.get("doc") for p in (get_user_permissions(user).get("Supplier") or [])}
 	return allowed or None
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def supplier_item_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Позиції замовлення (R-53): лише ті, що є в прайсі вибраного постачальника (filters.supplier, поточні ціни закупівлі)."""
+	supplier = (filters or {}).get("supplier") if isinstance(filters, dict) else None
+	limits = _supplier_limits()
+	if not supplier or (limits is not None and supplier not in limits):
+		return []
+	like = f"%{txt}%"
+	return frappe.db.sql(
+		"""select distinct i.name, i.item_name from `tabItem Price` ip join `tabItem` i on i.name = ip.item_code
+		where ip.buying = 1 and ip.supplier = %(supplier)s and i.disabled = 0
+		and (ip.valid_from is null or ip.valid_from <= %(today)s) and (ip.valid_upto is null or ip.valid_upto >= %(today)s)
+		and (i.name like %(like)s or i.item_name like %(like)s or ifnull(i.sas_site_sku, '') like %(like)s)
+		order by i.name limit %(start)s, %(len)s""",
+		{"supplier": supplier, "today": frappe.utils.nowdate(), "like": like, "start": cint(start), "len": cint(page_len) or 20},
+	)
+
+
+@frappe.whitelist()
+def row_defaults(item_code, supplier, direction=None, on_date=None):
+	"""Дані нового рядка одразу після вибору позиції (R-53): ціна входу, РРЦ, валюти, курси, ціна для клієнта в гривнях.
+
+	Те саме при збереженні рахує сервер (`prepare_order`); тут — щоб менеджер бачив числа одразу і міг їх підправити.
+	Ціну входу бачить лише той, хто має на неї право (директор, менеджер)."""
+	from . import cost_rules, rates
+	from .order_fields import DIRECTOR_ROLE, MANAGER_ROLE
+
+	limits = _supplier_limits()
+	if not (item_code and supplier) or (limits is not None and supplier not in limits):
+		return {}
+	on_date = on_date or frappe.utils.nowdate()
+	price = cost_rules._price_for(item_code, supplier, on_date)
+	if not price:
+		return {}
+	out = {}
+	if {DIRECTOR_ROLE, MANAGER_ROLE} & set(frappe.get_roles()):
+		out["sas_price_supplier"] = price.price_list_rate
+		out["sas_price_currency"] = price.currency
+	out["sas_price_client"] = flt(price.sas_rrp)
+	out["sas_price_client_currency"] = price.sas_rrp_currency or price.currency
+	try:
+		result = rates.resolve("EUR", supplier, direction, on_date) or {}
+	except Exception:
+		result = {}
+	out.update(sas_rate_currency="EUR", sas_rate_manager=result.get("manager"), sas_rate_client=result.get("client"))
+	if out["sas_price_client"]:
+		factor = flt(result.get("client")) if out["sas_price_client_currency"] in cost_rules.CLIENT_FX_CURRENCIES else 1
+		if factor:
+			out["rate"] = out["sas_rate_auto"] = round(out["sas_price_client"] * factor, 2)
+	return out
 
 
 @frappe.whitelist()

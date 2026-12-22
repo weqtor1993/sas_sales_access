@@ -254,3 +254,44 @@ class TestDirectionSupplier(IntegrationTestCase):
 	def test_supplier_query_manager_sees_only_allowed(self):
 		with patch.object(ol, "_supplier_limits", return_value={"__none__"}):
 			self.assertEqual(ol.order_supplier_query("Supplier", "", "name", 0, 20, {"direction": ""}), [])
+
+
+class TestRowDefaults(IntegrationTestCase):
+	"""R-53: позиції лише вибраного постачальника, дані рядка одразу після вибору позиції."""
+
+	def _supplier_with_prices(self):
+		row = frappe.db.sql(
+			"""select supplier, item_code from `tabItem Price` where buying = 1 and ifnull(supplier, '') != '' and sas_rrp > 0
+			and (valid_upto is null or valid_upto >= curdate()) limit 1""", as_dict=True,
+		)
+		if not row:
+			self.skipTest("немає цін із РРЦ")
+		return row[0]
+
+	def test_items_limited_to_supplier(self):
+		pair = self._supplier_with_prices()
+		names = [r[0] for r in ol.supplier_item_query("Item", "", "name", 0, 500, {"supplier": pair.supplier})]
+		self.assertIn(pair.item_code, names)
+		other = frappe.db.sql_list("select distinct supplier from `tabItem Price` where buying = 1 and supplier != %s limit 1", pair.supplier)
+		if other:
+			foreign = frappe.db.sql_list(
+				"""select distinct item_code from `tabItem Price` where buying = 1 and supplier = %s and item_code not in
+				(select item_code from `tabItem Price` where buying = 1 and supplier = %s)""", (other[0], pair.supplier))
+			self.assertFalse(set(foreign) & set(names))
+
+	def test_no_items_without_supplier(self):
+		self.assertEqual(ol.supplier_item_query("Item", "", "name", 0, 20, {"supplier": ""}), [])
+
+	def test_row_defaults_fill_prices_and_rates(self):
+		pair = self._supplier_with_prices()
+		out = ol.row_defaults(pair.item_code, pair.supplier)
+		self.assertTrue(out.get("sas_price_client"))
+		self.assertTrue(out.get("sas_price_client_currency"))
+		if out["sas_price_client_currency"] == "EUR" and out.get("sas_rate_client"):
+			self.assertEqual(out["rate"], round(out["sas_price_client"] * out["sas_rate_client"], 2))
+
+	def test_row_defaults_hide_dealer_price_from_accountant(self):
+		pair = self._supplier_with_prices()
+		with patch.object(frappe, "get_roles", return_value=["SAS Accountant"]):
+			out = ol.row_defaults(pair.item_code, pair.supplier)
+		self.assertNotIn("sas_price_supplier", out)

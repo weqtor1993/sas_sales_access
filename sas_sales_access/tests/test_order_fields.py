@@ -42,6 +42,28 @@ class TestOrderFields(IntegrationTestCase):
 		self.assertLess(fields.index("sas_supplier"), fields.index("items"))
 		self.assertEqual(_field("Sales Order", "sas_supplier").options, "Supplier")
 
+	def test_reconcile_tab_is_second_and_for_director_and_accountant(self):
+		fields = frappe.get_meta("Sales Order").fields
+		tabs = [f.fieldname for f in fields if f.fieldtype == "Tab Break"]
+		self.assertEqual(tabs[0], "sas_order_tab")  # перша вкладка «Деталі» — без Tab Break, «Звірки» одразу за нею
+		self.assertEqual(_field("Sales Order", "sas_order_tab").label, "Звірки")
+		self.assertEqual(_field("Sales Order", "sas_order_tab").permlevel, of.LVL_DIR_ACC)
+		self.assertEqual(set(of.ORDER_PERMS[of.LVL_DIR_ACC]), {of.DIRECTOR_ROLE, of.ACCOUNTANT_ROLE})
+
+	def test_unused_fields_hidden_and_payment_method_in_statuses(self):
+		for name in ("is_subcontracted", "delivery_date", "scan_barcode"):
+			self.assertEqual(_field("Sales Order", name).hidden, 1, name)
+		names = [f.fieldname for f in frappe.get_meta("Sales Order").fields]
+		self.assertGreater(names.index("sas_payment_method"), names.index("sas_status_sec"))
+		self.assertLess(names.index("sas_payment_method"), names.index("sas_pay_sec"))
+
+	def test_taxes_are_one_block(self):
+		names = [f.fieldname for f in frappe.get_meta("Sales Order").fields]
+		self.assertLess(names.index("taxes_section"), names.index("taxes"))
+		self.assertLess(names.index("total_taxes_and_charges"), names.index("column_break_38"))
+		self.assertEqual(_field("Sales Order", "taxes_section").label, "Податки")
+		self.assertEqual(_field("Sales Order", "section_break_40").hidden, 1)
+
 	def test_sales_source_is_mandatory_without_blank_choice(self):
 		f = _field("Sales Order", "sas_sales_source")
 		self.assertEqual(f.reqd, 1)
