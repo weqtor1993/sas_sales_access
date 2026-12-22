@@ -10,6 +10,7 @@
   "col1",
   "valid_from",
   "priority",
+  "level",
   "section_scope",
   "scope_type",
   "direction",
@@ -60,6 +61,16 @@
    "label": "Порядок розрахунку",
    "default": "50",
    "description": "Менше — рахується раніше. У формулі доступні витрати вже пораховані раніше (cost_so_far)."
+  },
+  {
+   "fieldname": "level",
+   "fieldtype": "Select",
+   "label": "Рівень",
+   "options": "Позиція\nЗамовлення",
+   "default": "Позиція",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Позиція — рахується по кожному рядку замовлення; Замовлення — один раз на все замовлення (фікси, мінімуми, ПДВ)."
   },
   {
    "fieldname": "section_scope",
@@ -161,7 +172,7 @@
    "label": "Примітка"
   }
  ],
- "modified": "2026-12-22 10:00:00",
+ "modified": "2026-12-22 15:04:13.000000",
  "module": "SAS Sales Access",
  "name": "SAS Cost Rule",
  "owner": "Administrator",

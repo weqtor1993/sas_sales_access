@@ -34,15 +34,23 @@ function sas_select(id, title, items) {
 	return `<select class="form-control input-sm sas-pick" data-pick="${id}" style="display:inline-block;width:auto;max-width:260px;margin:0 6px 6px 0"><option value="">${title} ▾</option>${opts}</select>`;
 }
 
+// ключі з «(» — функції рівня «Замовлення» (пдв_від(база)), не змінні
+function sas_split_vars(vars) {
+	const names = Object.keys(vars).filter((k) => !k.includes("("));
+	const funcs = Object.keys(vars).filter((k) => k.includes("("));
+	return { names, funcs };
+}
+
 function sas_render_toolbar(frm, vars) {
-	const names = Object.keys(vars);
+	const { names, funcs } = sas_split_vars(vars);
 	const varItems = names.map((k) => [`${k} — ${vars[k]}`]);
+	const fnList = [...SAS_FUNCTIONS, ...funcs.map((k) => [`${k}  ${vars[k]}`, k.replace("база", "") , 1])];
 	const html = `<div class="sas-toolbar">
 		${sas_select("var", "Змінна", varItems)}
 		${sas_select("act", "Дія", SAS_ACTIONS)}
 		${sas_select("cond", "Умова", SAS_CONDITIONS)}
-		${sas_select("fn", "Функція", SAS_FUNCTIONS)}
-		<div class="text-muted small">Оберіть зі списку — воно додасться у формулу туди, де стоїть курсор. Результат — гривні на один рядок замовлення.</div>
+		${sas_select("fn", "Функція", fnList)}
+		<div class="text-muted small">Оберіть зі списку — воно додасться у формулу туди, де стоїть курсор. ${frm.doc.level === "Замовлення" ? "Рівень «Замовлення»: результат — гривні на все замовлення, один раз." : "Рівень «Позиція»: результат — гривні на один рядок замовлення."}</div>
 	</div>`;
 	const $w = frm.fields_dict.toolbar_html.$wrapper;
 	$w.html(html);
@@ -53,7 +61,7 @@ function sas_render_toolbar(frm, vars) {
 		const kind = $s.data("pick");
 		if (kind === "var") sas_insert(frm, names[idx], 0);
 		else {
-			const list = { act: SAS_ACTIONS, cond: SAS_CONDITIONS, fn: SAS_FUNCTIONS }[kind];
+			const list = { act: SAS_ACTIONS, cond: SAS_CONDITIONS, fn: fnList }[kind];
 			sas_insert(frm, list[idx][1], list[idx][2] || 0);
 		}
 		$s.val("");
@@ -74,10 +82,10 @@ function sas_formula_viewer() {
 		primary_action(v) {
 			frappe.call("sas_sales_access.cost_rules.describe_formulas", v).then((r) => {
 				const rows = (r.message || [])
-					.map((x) => `<tr><td>${x.priority}</td><td><b>${x.component}</b></td><td>${x.scope}${x.payment_method ? "<br>" + x.payment_method : ""}</td><td>${x.valid_from}</td><td><code>${frappe.utils.escape_html(x.formula)}</code></td><td><a href="/app/sas-cost-rule/${x.rule}">${x.rule}</a></td></tr>`)
+					.map((x) => `<tr><td>${x.priority}</td><td>${x.level}</td><td><b>${x.component}</b></td><td>${x.scope}${x.payment_method ? "<br>" + x.payment_method : ""}</td><td>${x.valid_from}</td><td><code>${frappe.utils.escape_html(x.formula)}</code></td><td><a href="/app/sas-cost-rule/${x.rule}">${x.rule}</a></td></tr>`)
 					.join("");
 				dialog.fields_dict.result.$wrapper.html(
-					`<table class="table table-bordered table-sm"><thead><tr><th>№</th><th>Складова</th><th>Область</th><th>Діє з</th><th>Формула</th><th></th></tr></thead><tbody>${rows || "<tr><td colspan=6>Правил немає</td></tr>"}</tbody></table>`,
+					`<table class="table table-bordered table-sm"><thead><tr><th>№</th><th>Рівень</th><th>Складова</th><th>Область</th><th>Діє з</th><th>Формула</th><th></th></tr></thead><tbody>${rows || "<tr><td colspan=7>Правил немає</td></tr>"}</tbody></table>`,
 				);
 			});
 		},
@@ -86,28 +94,38 @@ function sas_formula_viewer() {
 }
 window.sas_formula_viewer = sas_formula_viewer;
 
+function sas_load_help(frm) {
+	frappe.call("sas_sales_access.cost_rules.variables_help", { level: frm.doc.level || "Позиція" }).then((r) => {
+		const vars = r.message || {};
+		frm.__sas_vars = vars;
+		sas_render_toolbar(frm, vars);
+		const rows = Object.entries(vars).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("");
+		const examples = frm.doc.level === "Замовлення"
+			? "<code>max(5, 0.015 * сума_замовлення)</code> · <code>0.02 * витрати_позицій</code> · <code>пдв_від(витрати_до_цього)</code> · <code>0.015 * сума_замовлення if спосіб_оплати == \"накладний платіж\" else 0</code>"
+			: "<code>к_сть * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>max(сума_клієнта - витрати_до_цього, 0)</code>";
+		frm.fields_dict.help_html.$wrapper.html(
+			`<details><summary>Пояснення змінних і приклади</summary><table class="table table-sm"><tbody>${rows}</tbody></table>
+			<p class="text-muted">Приклади: ${examples}. Ділення на нуль дає 0.</p></details>`,
+		);
+	});
+}
+
 frappe.ui.form.on("SAS Cost Rule", {
+	level(frm) {
+		sas_load_help(frm);
+	},
 	refresh(frm) {
-		frappe.call("sas_sales_access.cost_rules.variables_help").then((r) => {
-			const vars = r.message || {};
-			sas_render_toolbar(frm, vars);
-			const rows = Object.entries(vars).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("");
-			frm.fields_dict.help_html.$wrapper.html(
-				`<details><summary>Пояснення змінних і приклади</summary><table class="table table-sm"><tbody>${rows}</tbody></table>
-				<p class="text-muted">Приклади: <code>к_сть * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>max(сума_клієнта - витрати_до_цього, 0)</code> · <code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code>. Ділення на нуль дає 0.</p></details>`,
-			);
-			frm.__sas_vars = vars;
-		});
+		sas_load_help(frm);
 		frm.add_custom_button(__("Перевірити формулу"), () => {
 			const vars = frm.__sas_vars || {};
 			const fields = Object.entries(vars)
-				.filter(([k]) => k !== "спосіб_оплати")
+				.filter(([k]) => k !== "спосіб_оплати" && !k.includes("("))
 				.map(([k, v]) => ({ fieldname: k, fieldtype: "Float", label: k, description: v, default: 1 }));
 			frappe.prompt(
 				fields,
 				(values) => {
 					const formula = frm.doc.mode === "Формула" ? frm.doc.formula : `${(frm.doc.pct || 0) / 100} * ${"сума_клієнта"}`;
-					frappe.call("sas_sales_access.cost_rules.test_formula", { formula, values: JSON.stringify(values) }).then((r) => {
+					frappe.call("sas_sales_access.cost_rules.test_formula", { formula, values: JSON.stringify(values), level: frm.doc.level }).then((r) => {
 						const m = r.message || {};
 						frappe.msgprint(m.error ? `Помилка: ${m.error}` : `Формула: <code>${formula}</code><br>Результат: <b>${m.result}</b> грн`);
 					});

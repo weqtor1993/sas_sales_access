@@ -22,7 +22,7 @@ class SASCostRule(Document):
 		self.component = (self.component or "").strip()
 		if self.mode == "Формула":
 			self.pct = None
-			cost_rules.check_formula(self.formula)
+			cost_rules.check_formula(self.formula, self.level or cost_rules.LEVEL_ROW)
 		else:
 			self.formula = None
 			if self.pct is None:
@@ -31,6 +31,7 @@ class SASCostRule(Document):
 			"SAS Cost Rule",
 			{
 				"component": self.component,
+				"level": self.level or cost_rules.LEVEL_ROW,
 				"valid_from": self.valid_from,
 				"scope_type": self.scope_type,
 				"direction": self.direction or ["is", "not set"],
