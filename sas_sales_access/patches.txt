@@ -21,3 +21,4 @@ sas_sales_access.patches.v0_1.cost_rules_ua_names
 sas_sales_access.patches.v0_1.cost_rules_single_formula
 sas_sales_access.patches.v0_1.cost_rules_first_direction
 sas_sales_access.patches.v0_1.cost_rules_vat_variable
+sas_sales_access.patches.v0_1.cost_rules_novapay_if
