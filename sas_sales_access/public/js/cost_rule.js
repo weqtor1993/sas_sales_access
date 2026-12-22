@@ -52,12 +52,9 @@ frappe.ui.form.on("SAS Cost Rule", {
 			const rows = Object.entries(vars)
 				.map(([k, v]) => `<tr><td><a href="#" class="sas-var" data-var="${k}"><code>${k}</code></a></td><td>${v}</td></tr>`)
 				.join("");
-			frm.set_df_property(
-				"help_html",
-				"options",
+			frm.fields_dict.help_html.$wrapper.html(
 				`${SAS_CHEATSHEET}<table class="table table-sm"><tbody>${rows}</tbody></table>`,
 			);
-			frm.refresh_field("help_html");
 			frm.fields_dict.help_html.$wrapper.off("click.sas").on("click.sas", ".sas-var", (e) => {
 				e.preventDefault();
 				const name = $(e.currentTarget).data("var");
