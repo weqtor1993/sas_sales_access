@@ -102,10 +102,10 @@ class TestImportToDb(IntegrationTestCase):
 		self.assertEqual((item.item_group, item.stock_uom), ("Стрічкові пили", "Meter"))
 		price = frappe.get_all(
 			"Item Price", filters={"item_code": item.name},
-			fields=["supplier", "price_list", "price_list_rate", "sas_rrp", "sas_weld_out", "valid_from"],
+			fields=["supplier", "price_list", "price_list_rate", "sas_rrp", "valid_from"],
 		)
 		self.assertEqual(len(price), 1)
-		self.assertEqual((price[0].price_list, price[0].price_list_rate, price[0].sas_rrp, price[0].sas_weld_out), ("Закупівля EUR", 2.33, 3.08, 70.0))
+		self.assertEqual((price[0].price_list, price[0].price_list_rate, price[0].sas_rrp), ("Закупівля EUR", 2.33, 3.08))
 		rep2 = import_price_rows(rows, dry_run=False, current_from="2026-12-21")
 		self.assertEqual((rep2["items_new"], rep2["prices_new"], rep2["prices_updated"]), (0, 0, 1))
 

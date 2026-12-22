@@ -272,7 +272,7 @@ def _price_for(item_code, supplier, on_date):
 	rows = frappe.get_all(
 		"Item Price",
 		filters={"item_code": item_code, "supplier": supplier, "buying": 1},
-		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_weld_in", "sas_weld_in_currency", "sas_is_stale"],
+		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_is_stale"],
 		order_by="valid_from desc, creation desc",
 	)
 	on_date = getdate(on_date)
@@ -286,7 +286,7 @@ def _price_for(item_code, supplier, on_date):
 
 
 def fill_row_defaults(doc, row, on_date):
-	"""Порожні поля рядка: метраж, ціна дилера (знімок з прайсу), підказка ціни клієнта, спайка.
+	"""Порожні поля рядка: метраж, ціна дилера (знімок з прайсу), підказка ціни клієнта.
 
 	Ручні значення не перезаписуються. Без знижок (їх додасть калькулятор, етап 8)."""
 	if row.get("sas_length_m"):
@@ -306,9 +306,6 @@ def fill_row_defaults(doc, row, on_date):
 		row.sas_price_currency = price.currency
 	if not row.get("sas_price_client") and price.sas_rrp:
 		row.sas_price_client = price.sas_rrp
-	if row.get("sas_weld") and not row.get("sas_weld_amount") and price.sas_weld_in:
-		fx = 1.0 if price.sas_weld_in_currency == "UAH" else flt(row.get("sas_rate_manager"))
-		row.sas_weld_amount = round(flt(price.sas_weld_in) * flt(row.qty) * fx, 2)
 
 
 def apply_costs(doc, method=None):

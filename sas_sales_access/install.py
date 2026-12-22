@@ -499,7 +499,7 @@ def ensure_roles():
 # --- TZ-07 етап 2: прайси постачальників ---------------------------------------------------
 # Ціна постачальника = Item Price (buying) + поля нижче. Нова ціна додається новим записом
 # з «діє з», старі не змінюються. Валюта входу — стандартна `currency` (з прайс-листа),
-# валюта виходу (РРЦ) і спайки — окремі поля.
+# валюта виходу (РРЦ) — окреме поле. Спайка — окремі товари «Спайка …» (R-48), не поля ціни пили.
 PRICE_SOURCES = "прайс\nз замовлення\nвручну\nімпорт історії"
 
 ITEM_PRICE_CUSTOM_FIELDS = [
@@ -507,12 +507,7 @@ ITEM_PRICE_CUSTOM_FIELDS = [
     {"fieldname": "sas_rrp", "label": "РРЦ (вихід клієнту)", "fieldtype": "Float", "precision": "4", "insert_after": "sas_price_section"},
     {"fieldname": "sas_rrp_currency", "label": "Валюта РРЦ", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_rrp"},
     {"fieldname": "sas_price_col", "fieldtype": "Column Break", "insert_after": "sas_rrp_currency"},
-    {"fieldname": "sas_weld_in", "label": "Спайка: вхід", "fieldtype": "Float", "precision": "4", "insert_after": "sas_price_col"},
-    {"fieldname": "sas_weld_in_currency", "label": "Валюта входу спайки", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_weld_in"},
-    {"fieldname": "sas_weld_out", "label": "Спайка: вихід клієнту", "fieldtype": "Float", "precision": "4", "insert_after": "sas_weld_in_currency"},
-    {"fieldname": "sas_weld_out_currency", "label": "Валюта виходу спайки", "fieldtype": "Link", "options": "Currency", "insert_after": "sas_weld_out"},
-    {"fieldname": "sas_price_col2", "fieldtype": "Column Break", "insert_after": "sas_weld_out_currency"},
-    {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_price_col2"},
+    {"fieldname": "sas_source", "label": "Джерело ціни", "fieldtype": "Select", "options": PRICE_SOURCES, "insert_after": "sas_price_col"},
     {"fieldname": "sas_confirmed_on", "label": "Підтверджено постачальником", "fieldtype": "Date", "insert_after": "sas_source"},
     {"fieldname": "sas_is_stale", "label": "Застаріла", "fieldtype": "Check", "read_only": 1, "default": "0", "insert_after": "sas_confirmed_on", "in_standard_filter": 1},
 ]

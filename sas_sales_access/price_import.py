@@ -4,6 +4,8 @@
   A постачальник · B артикул · C вихідна (РРЦ) · D вхідна · E «Послуги (євро)» · F «Послуги (гривня)»
   · (первинка-2) пари «Ціни дд.мм.рррр» — історія цін.
 
+Спайка (колонки E–F) розбирається, але в БД не пишеться: з 2026-12-22 спайка — окремі товари «Спайка …» (патч weld_to_items, R-48).
+
 Правила (рішення власника 2026-12-21, TZ-07 R-32…R-36):
 - Рядок послуги (Заточка, Ремонт…, коробка): вихід = C (грн), вхід = D; для первинки-2, де C/D порожні, — E (€) і F (грн).
 - Рядок пили: РРЦ = C, вхід = D (€ за метр); спайка: вхід = E, вихід = F (валюта входу залежить від постачальника).
@@ -363,8 +365,6 @@ def _upsert_price(p, item_code, supplier):
 	values = {
 		"price_list_rate": p["in"], "currency": p["in_cur"], "valid_upto": p["valid_upto"],
 		"sas_rrp": p["rrp"], "sas_rrp_currency": p["rrp_cur"] if p["rrp"] is not None else None,
-		"sas_weld_in": p["weld_in"], "sas_weld_in_currency": p["weld_in_cur"],
-		"sas_weld_out": p["weld_out"], "sas_weld_out_currency": p["weld_out_cur"],
 		"sas_source": p["source"], "sas_confirmed_on": p.get("confirmed_on"),
 	}
 	if name:
