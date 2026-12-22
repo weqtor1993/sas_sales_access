@@ -153,3 +153,65 @@ def issue_invoice(order):
 	if doc.get("sas_docs_status") in (None, "", d.DOCS_NOT_NEEDED):
 		doc.db_set("sas_docs_status", d.DOCS_ISSUED)
 	return number
+
+
+# --- вибір стрічкового полотна (кнопка «Додати стрічкове полотно», R-49) ------------------------
+
+SAW_GROUP = "Стрічкові пили"
+
+
+def _saw_prices_sql(extra=""):
+	return f"""from `tabItem Price` ip join `tabItem` i on i.name = ip.item_code
+		where ip.buying = 1 and ifnull(ip.supplier, '') != '' and i.item_group = %(group)s
+		and (ip.valid_from is null or ip.valid_from <= %(today)s) and (ip.valid_upto is null or ip.valid_upto >= %(today)s) {extra}"""
+
+
+def _supplier_limits(user=None):
+	"""None — без обмеження (адміністратор, або в картці користувача постачальників не вказано, R-46);
+	інакше множина дозволених постачальників. Права читання Supplier менеджеру не потрібні."""
+	user = user or frappe.session.user
+	if user == "Administrator" or "System Manager" in frappe.get_roles(user):
+		return None
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	allowed = {p.get("doc") for p in (get_user_permissions(user).get("Supplier") or [])}
+	return allowed or None
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def saw_supplier_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Постачальники, у яких є поточні ціни на стрічкові пили. Менеджер бачить лише своїх (User Permission на
+	постачальника, R-46); адміністратор — усіх."""
+	names = set(frappe.db.sql_list(
+		"select distinct ip.supplier " + _saw_prices_sql(), {"group": SAW_GROUP, "today": frappe.utils.nowdate()}
+	))
+	limits = _supplier_limits()
+	if limits is not None:
+		names &= limits
+	if not names:
+		return []
+	like = f"%{txt}%"
+	return frappe.db.sql(
+		"""select name, supplier_name from `tabSupplier` where name in %(names)s and disabled = 0
+		and (name like %(like)s or supplier_name like %(like)s) order by supplier_name limit %(start)s, %(len)s""",
+		{"names": tuple(names), "like": like, "start": cint(start), "len": cint(page_len) or 20},
+	)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def saw_item_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Полотна, які є в прайсі вибраного постачальника (filters.supplier). Без постачальника або без доступу до нього — порожньо."""
+	supplier = (filters or {}).get("supplier") if isinstance(filters, dict) else None
+	limits = _supplier_limits()
+	if not supplier or (limits is not None and supplier not in limits):
+		return []
+	like = f"%{txt}%"
+	return frappe.db.sql(
+		"select distinct i.name, i.item_name " + _saw_prices_sql(
+			"and ip.supplier = %(supplier)s and (i.name like %(like)s or i.item_name like %(like)s)"
+		) + " order by i.name limit %(start)s, %(len)s",
+		{"group": SAW_GROUP, "today": frappe.utils.nowdate(), "supplier": supplier, "like": like,
+			"start": cint(start), "len": cint(page_len) or 20},
+	)

@@ -116,3 +116,46 @@ class TestOrderLogic(IntegrationTestCase):
 		foreign.cost_center = centers[1]
 		self.assertTrue(has_user_permission(own, email))
 		self.assertFalse(has_user_permission(foreign, email))
+
+
+class TestSawPicker(IntegrationTestCase):
+	"""Кнопка «Додати стрічкове полотно»: постачальники і полотна для вибору (R-49)."""
+
+	def setUp(self):
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.addCleanup(frappe.db.rollback)
+		row = frappe.db.sql(
+			"""select ip.supplier, ip.item_code from `tabItem Price` ip join `tabItem` i on i.name = ip.item_code
+			where i.item_group = %s and ip.buying = 1 and ifnull(ip.supplier, '') != '' limit 1""", ol.SAW_GROUP,
+		)
+		self.supplier, self.saw = row[0]
+
+	def _suppliers(self):
+		return {r[0] for r in ol.saw_supplier_query("Supplier", "", "name", 0, 100, {})}
+
+	def test_only_saw_suppliers_are_offered(self):
+		names = self._suppliers()
+		self.assertIn(self.supplier, names)
+		self.assertNotIn("Konig", names)  # віконка: пил немає
+
+	def test_items_limited_to_supplier(self):
+		items = {r[0] for r in ol.saw_item_query("Item", "", "name", 0, 500, {"supplier": self.supplier})}
+		self.assertIn(self.saw, items)
+		other = next(s for s in self._suppliers() if s != self.supplier)
+		self.assertNotIn(self.saw, {r[0] for r in ol.saw_item_query("Item", self.saw, "name", 0, 500, {"supplier": other})}
+			if not frappe.db.exists("Item Price", {"item_code": self.saw, "supplier": other}) else set())
+
+	def test_no_items_without_supplier(self):
+		self.assertEqual(ol.saw_item_query("Item", "", "name", 0, 20, {"supplier": ""}), [])
+		self.assertEqual(ol.saw_item_query("Item", "", "name", 0, 20, {}), [])
+
+	def test_manager_sees_only_own_suppliers(self):
+		own, foreign = [s for s in sorted(self._suppliers())][:2]
+		email = f"sawtest{frappe.generate_hash(length=5)}@example.com"
+		frappe.get_doc({"doctype": "User", "email": email, "first_name": "Т", "send_welcome_email": 0,
+			"roles": [{"role": "SAS Sales Manager"}]}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "User Permission", "user": email, "allow": "Supplier", "for_value": own,
+			"apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
+		frappe.set_user(email)
+		self.assertEqual(self._suppliers(), {own})
+		self.assertEqual(ol.saw_item_query("Item", "", "name", 0, 20, {"supplier": foreign}), [])

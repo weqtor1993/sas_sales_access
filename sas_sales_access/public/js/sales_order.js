@@ -28,10 +28,19 @@ function sas_saw_dialog(frm) {
 				data: [],
 				fields: [
 					{
-						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 4,
-						get_query: () => ({ filters: { item_group: SAS_SAW_GROUP } }),
+						fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 3,
+						// лише постачальники полотна; менеджер бачить своїх (права на сервері)
+						get_query: () => ({ query: "sas_sales_access.order_logic.saw_supplier_query" }),
+						onchange() {
+							if (this.doc && this.doc.item_code) this.doc.item_code = "";
+						},
 					},
-					{ fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 2 },
+					{
+						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 4,
+						// поки не вибрано постачальника — поле недоступне; далі лише полотна цього постачальника
+						read_only_depends_on: "eval:!doc.supplier",
+						get_query: (doc) => ({ query: "sas_sales_access.order_logic.saw_item_query", filters: { supplier: (doc || {}).supplier || "" } }),
+					},
 					{ fieldname: "pieces", fieldtype: "Int", label: __("Штук"), in_list_view: 1, reqd: 1, columns: 1, default: 1 },
 					{ fieldname: "length", fieldtype: "Float", label: __("Довжина, м"), in_list_view: 1, reqd: 1, columns: 1 },
 				],
