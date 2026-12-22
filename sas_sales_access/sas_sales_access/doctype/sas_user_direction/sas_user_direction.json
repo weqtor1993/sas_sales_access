@@ -1,0 +1,30 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 12:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "cost_center"
+ ],
+ "fields": [
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "label": "Напрямок",
+   "reqd": 1,
+   "description": ""
+  }
+ ],
+ "modified": "2026-12-22 12:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS User Direction",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -579,11 +579,27 @@ USER_SALARY_FIELDS = [
 ]
 
 
+# TZ-07 R-46: напрямки і постачальники менеджера — у картці користувача, вкладка «Ролі та дозволи»
+# (синхронізуються в User Permission, див. user_scope.py). Змінює лише System Manager (permlevel 1).
+USER_SCOPE_FIELDS = [
+    {"fieldname": "sas_scope_sec", "label": "Напрямки і постачальники менеджера", "fieldtype": "Section Break", "permlevel": 1, "insert_after": "roles", "description": "Порожньо — без обмеження. Заповнено — менеджер бачить замовлення лише цих напрямків і працює лише з цими постачальниками."},
+    {"fieldname": "sas_user_directions", "label": "Напрямки", "fieldtype": "Table", "options": "SAS User Direction", "permlevel": 1, "insert_after": "sas_scope_sec"},
+    {"fieldname": "sas_scope_col", "fieldtype": "Column Break", "permlevel": 1, "insert_after": "sas_user_directions"},
+    {"fieldname": "sas_user_suppliers", "label": "Постачальники", "fieldtype": "Table", "options": "SAS User Supplier", "permlevel": 1, "insert_after": "sas_scope_col"},
+]
+USER_PERMISSION_FIELDS = [
+    {"fieldname": "sas_managed", "label": "Створено з картки користувача", "fieldtype": "Check", "read_only": 1, "default": "0", "insert_after": "for_value"},
+]
+
+
 def ensure_salary_base():
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
     from frappe.permissions import add_permission, update_permission_property
 
-    create_custom_fields({"User": USER_SALARY_FIELDS}, ignore_validate=True)
+    create_custom_fields(
+        {"User": USER_SALARY_FIELDS + USER_SCOPE_FIELDS, "User Permission": USER_PERMISSION_FIELDS},
+        ignore_validate=True,
+    )
     add_permission("User", "System Manager", 1)
     for ptype in ("read", "write"):
         update_permission_property("User", "System Manager", 1, ptype, 1)

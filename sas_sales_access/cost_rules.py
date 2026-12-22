@@ -29,28 +29,28 @@ VAT_HELPERS = {d.PAY_VAT_OMIKS: "Омікс", d.PAY_VAT_ALLTECH: "Аллтех"}
 
 # Змінні для формул: назва → пояснення (показується на формі правила).
 VARIABLES = {
-	"row_total": "сума клієнта за рядок, грн (вписує менеджер)",
-	"qty": "кількість",
-	"length_m": "довжина пили, м (0 для не-пил)",
-	"basis": "метраж (довжина × к-сть) для пил, інакше кількість",
-	"price_supplier": "ціна дилера (вхід) за одиницю чи метр, у валюті прайсу",
-	"price_client": "ціна клієнта за одиницю (підказка)",
-	"fx": "курс менеджера для валюти входу (1, якщо вхід у гривнях)",
-	"rate_manager": "курс менеджера рядка",
-	"rate_client": "курс клієнта рядка",
-	"rate_usd": "курс менеджера USD",
-	"eur_usd": "коефіцієнт € → $ із запасом (віконка; 0 в інших)",
-	"purchase": "закупівля, грн: basis × price_supplier × fx (віконка: × eur_usd × rate_usd)",
-	"weld": "спайка, грн (0, якщо без зварки)",
-	"delivery": "доставка, грн",
-	"extra": "додаткові витрати, грн",
-	"reserve_pct": "закладений % постачальника (частка: 0,005 = 0,5 %)",
-	"vat_helper_pct": "% допомоги з ПДВ (метод 1) для способів «ПДВ Омікс / Аллтех» (частка)",
-	"vat_own_pct": "% ПДВ за свій товар (частка; лише при способі «ПДВ»)",
-	"vat_own_mode": "спосіб ПДВ за свій товар: 1 — знімає %, 2 — зараховує % як прибуток, 3 — зменшує чистий прибуток",
-	"payment_method": "спосіб оплати (текст)",
-	"is_cod": "1, якщо накладний платіж",
-	"cost_so_far": "витрати рядка, пораховані попередніми складовими",
+	"сума_клієнта": "сума клієнта за рядок, грн (її вписує менеджер)",
+	"к_сть": "кількість",
+	"довжина": "довжина пили, м (0 у напрямках без пил)",
+	"метраж": "довжина × к-сть для пил (0 в інших напрямках)",
+	"ціна_входу": "ціна дилера (вхід) за одиницю чи метр, у валюті прайсу (€ або грн)",
+	"ціна_клієнта": "ціна клієнта за одиницю чи метр (підказка з прайсу)",
+	"курс_входу": "курс менеджера для ціни входу: 1, якщо ціна в гривнях, інакше курс менеджера рядка",
+	"курс_менеджера": "курс менеджера рядка (EUR чи USD за правилами курсів)",
+	"курс_клієнта": "курс клієнта рядка",
+	"курс_usd": "курс менеджера USD (потрібен у віконці)",
+	"коеф_євро_долар": "коефіцієнт € → $ із запасом (лише віконка, інакше 0)",
+	"спайка": "сума спайки з прайсу, грн (0, якщо зварку не обрано)",
+	"доставка": "доставка з рядка, грн",
+	"дод_витрати": "додаткові витрати з рядка, грн",
+	"закупівля": "сума складової «Закупівля» (рахується раніше, порядок 10)",
+	"закладений_відсоток": "закладений % постачальника з його умов (частка: 0,005 = 0,5 %)",
+	"пдв_допомога": "% допомоги з ПДВ (метод 1) для «ПДВ Омікс» і «ПДВ Аллтех» (частка)",
+	"пдв_свій": "% ПДВ за свій товар (частка; лише при способі «ПДВ»)",
+	"пдв_свій_режим": "1 — знімає %, 2 — зараховує % як прибуток, 3 — зменшує чистий прибуток",
+	"спосіб_оплати": "спосіб оплати (текст)",
+	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
+	"витрати_до_цього": "витрати рядка, пораховані складовими з меншим порядком",
 }
 
 SAFE_FUNCS = {"min": min, "max": max, "abs": abs, "round": round}
@@ -59,7 +59,7 @@ SAFE_FUNCS = {"min": min, "max": max, "abs": abs, "round": round}
 def sample_vars():
 	"""Умовні значення всіх змінних: для перевірки формули при збереженні правила і кнопки «Перевірити»."""
 	values = {name: 1.0 for name in VARIABLES}
-	values.update(payment_method="", vat_own_mode=1, is_cod=0)
+	values.update(спосіб_оплати="", пдв_свій_режим=1, накладний_платіж=0)
 	return values
 
 
@@ -68,6 +68,14 @@ def evaluate(formula, values):
 		return flt(frappe.safe_eval(formula, None, {**SAFE_FUNCS, **values}))
 	except ZeroDivisionError:
 		return 0.0
+
+
+def explain(formula, values):
+	"""Формула і значення змінних, що в ній використані: «як пораховано» для таблиці витрат замовлення."""
+	used = [name for name in VARIABLES if name in formula and name not in ("спосіб_оплати",)]
+	if not used:
+		return formula
+	return formula + "   |   " + ", ".join(f"{name} = {flt(values.get(name)):g}" for name in used)
 
 
 def check_formula(formula):
@@ -91,12 +99,31 @@ def test_formula(formula, values=None):
 	frappe.only_for("System Manager")
 	vals = sample_vars()
 	for key, value in (frappe.parse_json(values) if values else {}).items():
-		if key in VARIABLES and key not in ("payment_method",):
+		if key in VARIABLES and key not in ("спосіб_оплати",):
 			vals[key] = flt(value)
 	try:
 		return {"result": evaluate(formula, vals)}
 	except Exception as exc:
 		return {"error": str(exc)}
+
+
+@frappe.whitelist()
+def describe_formulas(cost_center=None, supplier=None, payment_method=None, on_date=None):
+	"""Які правила діють для напрямку / постачальника / способу оплати на дату — у порядку розрахунку
+	(аналог «рядка формул» таблиці): складова, область, діє з, формула."""
+	frappe.only_for("System Manager")
+	rows = []
+	for rule in find_rules(supplier or None, cost_center or None, payment_method or None, on_date or nowdate()):
+		formula = rule.formula if rule.mode == MODE_FORMULA else (
+			f"{flt(rule.pct):g} % від {'закупівлі' if rule.base == BASE_PURCHASE else 'суми клієнта'}"
+		)
+		scope = {"Усі": "усі", "Напрямок": rule.direction, "Постачальник": rule.supplier}[rule.scope_type]
+		rows.append({
+			"priority": rule.priority, "component": rule.component, "scope": f"{rule.scope_type}: {scope}",
+			"valid_from": str(rule.valid_from), "formula": formula, "rule": rule.name,
+			"payment_method": rule.payment_method or "",
+		})
+	return rows
 
 
 # --- вибір правил ---------------------------------------------------------------------------
@@ -161,31 +188,30 @@ def row_variables(doc, row, on_date):
 		direction = row.get("cost_center") or doc.get("cost_center")
 		rate_usd = flt((rates.resolve("USD", row.get("supplier"), direction, on_date) or {}).get("manager"))
 	price = flt(row.get("sas_price_supplier"))
-	purchase = basis * price * eur_usd * rate_usd if eur_usd else basis * price * fx
 	own_mode = VAT_OWN_MODES.get((terms or {}).get("vat_own_mode") or "", 0) if method == d.PAY_VAT else 0
 	return {
-		"row_total": flt(row.get("amount")),
-		"qty": qty,
-		"length_m": length,
-		"basis": basis,
-		"price_supplier": price,
-		"price_client": flt(row.get("sas_price_client")),
-		"fx": fx,
-		"rate_manager": rate_manager,
-		"rate_client": flt(row.get("sas_rate_client")),
-		"rate_usd": rate_usd,
-		"eur_usd": eur_usd,
-		"purchase": purchase,
-		"weld": flt(row.get("sas_weld_amount")) if row.get("sas_weld") else 0.0,
-		"delivery": flt(row.get("sas_delivery_amount")),
-		"extra": flt(row.get("sas_extra_cost")),
-		"reserve_pct": flt((terms or {}).get("reserve_pct")) / 100,
-		"vat_helper_pct": _helper_pct(method, on_date),
-		"vat_own_pct": flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0,
-		"vat_own_mode": own_mode,
-		"payment_method": method,
-		"is_cod": 1 if method == d.PAY_COD else 0,
-		"cost_so_far": 0.0,
+		"сума_клієнта": flt(row.get("amount")),
+		"к_сть": qty,
+		"довжина": length,
+		"метраж": flt(row.get("sas_total_m")) if length else 0.0,
+		"ціна_входу": price,
+		"ціна_клієнта": flt(row.get("sas_price_client")),
+		"курс_входу": fx,
+		"курс_менеджера": rate_manager,
+		"курс_клієнта": flt(row.get("sas_rate_client")),
+		"курс_usd": rate_usd,
+		"коеф_євро_долар": eur_usd,
+		"закупівля": 0.0,
+		"спайка": flt(row.get("sas_weld_amount")) if row.get("sas_weld") else 0.0,
+		"доставка": flt(row.get("sas_delivery_amount")),
+		"дод_витрати": flt(row.get("sas_extra_cost")),
+		"закладений_відсоток": flt((terms or {}).get("reserve_pct")) / 100,
+		"пдв_допомога": _helper_pct(method, on_date),
+		"пдв_свій": flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0,
+		"пдв_свій_режим": own_mode,
+		"спосіб_оплати": method,
+		"накладний_платіж": 1 if method == d.PAY_COD else 0,
+		"витрати_до_цього": 0.0,
 	}
 
 
@@ -196,14 +222,16 @@ def row_costs(doc, row, on_date):
 	lines = []
 	for rule in find_rules(row.get("supplier"), direction, doc.get("sas_payment_method"), on_date):
 		if rule.mode == MODE_PCT:
-			base = values["purchase"] if rule.base == BASE_PURCHASE else values["row_total"]
+			base = values["закупівля"] if rule.base == BASE_PURCHASE else values["сума_клієнта"]
 			amount = flt(rule.pct) / 100 * base
 			text = f"{flt(rule.pct):g} % від {'закупівлі' if rule.base == BASE_PURCHASE else 'суми клієнта'} ({base:,.2f})"
 		else:
 			amount = evaluate(rule.formula, values)
-			text = rule.formula
+			text = explain(rule.formula, values)
 		amount = round(amount, 2)
-		values["cost_so_far"] = round(values["cost_so_far"] + amount, 2)
+		values["витрати_до_цього"] = round(values["витрати_до_цього"] + amount, 2)
+		if rule.component == "Закупівля":
+			values["закупівля"] = amount
 		lines.append((rule.name, rule.component, amount, text))
 	return lines
 

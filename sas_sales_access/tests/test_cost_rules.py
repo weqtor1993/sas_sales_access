@@ -63,13 +63,13 @@ class TestCostRules(IntegrationTestCase):
 	# --- формули ---
 
 	def test_formula_check(self):
-		cr.check_formula("purchase * 0.02 + max(extra, 1)")
+		cr.check_formula("закупівля * 0.02 + max(дод_витрати, 1)")
 		for bad in ("purchase *", "unknown_var * 2", "__import__('os')", ""):
 			with self.assertRaises(frappe.ValidationError, msg=bad):
 				cr.check_formula(bad)
 
 	def test_division_by_zero_is_zero(self):
-		self.assertEqual(cr.evaluate("1 / row_total", {**cr.sample_vars(), "row_total": 0}), 0)
+		self.assertEqual(cr.evaluate("1 / сума_клієнта", {**cr.sample_vars(), "сума_клієнта": 0}), 0)
 
 	def test_rule_with_bad_formula_is_not_saved(self):
 		with self.assertRaises(frappe.ValidationError):
@@ -132,9 +132,10 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(self._costs(row)["Закупівля"], 1500.0)
 
 	def test_window_purchase_uses_eur_usd_and_usd_rate(self):
-		row = _row(qty=2, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50)
+		window = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Віконка%"]}, "name")
+		row = _row(qty=2, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50, cost_center=window)
 		with patch("sas_sales_access.rates.resolve", return_value={"manager": 40.0}):
-			costs = self._costs(row, sas_eur_usd=1.2)
+			costs = self._costs(row, sas_eur_usd=1.2, cost_center=window)
 		self.assertEqual(costs["Закупівля"], 960.0)  # 2 × 10 × 1,2 × 40
 
 	def test_reserve_pct_from_supplier_terms(self):
@@ -200,3 +201,28 @@ class TestCostRules(IntegrationTestCase):
 	def test_seeded_rules_exist(self):
 		for component in ("Закупівля", "Спайка", "Доставка", "Закладений % постачальника", "NovaPay 1,5 %"):
 			self.assertTrue(frappe.db.exists("SAS Cost Rule", {"component": component}), component)
+
+	def test_explain_shows_formula_and_values(self):
+		text = cr.explain("к_сть * ціна_входу", {**cr.sample_vars(), "к_сть": 3, "ціна_входу": 2.5})
+		self.assertIn("к_сть * ціна_входу", text)
+		self.assertIn("к_сть = 3", text)
+		self.assertIn("ціна_входу = 2.5", text)
+
+	def test_cost_lines_explain_how(self):
+		order = _order([_row(qty=2, sas_price_supplier=100)])
+		cr.apply_costs(order)
+		line = next(l for l in order.sas_cost_lines if l.component == "Закупівля")
+		self.assertIn("ціна_входу = 100", line.formula_text)
+
+	def test_describe_formulas_lists_rules_in_order(self):
+		self._rule(formula="1", priority=5)
+		rows = cr.describe_formulas()
+		self.assertEqual(rows[0]["component"], f"Тест {self.tag}")
+		self.assertEqual([r["priority"] for r in rows], sorted(r["priority"] for r in rows))
+
+	def test_window_direction_has_own_purchase_rule(self):
+		window = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Віконка%"]}, "name")
+		rows = {r["component"]: r["formula"] for r in cr.describe_formulas(cost_center=window)}
+		self.assertIn("коеф_євро_долар", rows["Закупівля"])
+		rows = {r["component"]: r["formula"] for r in cr.describe_formulas()}
+		self.assertNotIn("коеф_євро_долар", rows["Закупівля"])

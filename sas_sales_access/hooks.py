@@ -33,6 +33,8 @@ doctype_list_js = {
     "Customer": "public/js/customer_list.js",
     # TZ-07 T3.1a: кнопка «Оновити зараз» у списку курсів.
     "SAS Daily Rate": "public/js/daily_rate_list.js",
+    # TZ-07 R-44: кнопка «Які формули діють» у списку правил витрат.
+    "SAS Cost Rule": "public/js/cost_rule_list.js",
 }
 
 # Фільтр списку клієнтів: менеджер бачить лише тих, кому призначений (customer_assignment.py).
@@ -70,7 +72,11 @@ doc_events = {
         "on_update": "sas_sales_access.order_logic.update_batch_profit",
     },
     # TZ-07 T3.3: перевірка умов ЗП на картці користувача.
-    "User": {"validate": "sas_sales_access.salary.validate_user_terms"},
+    "User": {
+        "validate": ["sas_sales_access.salary.validate_user_terms", "sas_sales_access.user_scope.validate_user_scope"],
+        # TZ-07 R-46: напрямки і постачальники з картки → User Permission.
+        "on_update": "sas_sales_access.user_scope.sync_user_permissions",
+    },
     "Customer": {
         "onload": "sas_sales_access.manager_rows.strip_foreign_rows",
         "validate": "sas_sales_access.manager_rows.restore_foreign_rows",

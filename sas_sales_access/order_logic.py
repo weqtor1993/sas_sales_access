@@ -115,6 +115,18 @@ def _clear_foreign_direction_fields(doc):
 			row.sas_total_m = 0
 	if kind != CALC_WINDOW:
 		doc.sas_eur_usd = 0
+	elif not doc.get("sas_eur_usd"):
+		_fill_window_coefficient(doc)
+
+
+def _fill_window_coefficient(doc):
+	"""Віконка: коефіцієнт € → $ із запасом — з правил курсів (T3.1), якщо його не вказали вручну."""
+	from . import rates
+
+	supplier = next((r.get("supplier") for r in doc.get("items") or [] if r.get("supplier")), None)
+	result = rates.resolve(rates.COEF, supplier, doc.get("cost_center"), doc.get("transaction_date"))
+	if result and result.get("manager"):
+		doc.sas_eur_usd = result["manager"]
 
 
 def update_batch_profit(doc, method=None):

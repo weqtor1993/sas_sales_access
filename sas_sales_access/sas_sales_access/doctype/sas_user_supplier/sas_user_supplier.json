@@ -1,0 +1,30 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 12:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "supplier"
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "label": "Постачальник",
+   "reqd": 1,
+   "description": ""
+  }
+ ],
+ "modified": "2026-12-22 12:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS User Supplier",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
