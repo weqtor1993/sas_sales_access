@@ -55,10 +55,8 @@ class TestOrderLogic(IntegrationTestCase):
 		ol._check_delivery_address(_order(sas_carrier=ol.SELF_PICKUP))
 		ol._check_delivery_address(_order(sas_carrier=None))
 		with self.assertRaises(frappe.ValidationError):
-			ol._check_delivery_address(_order(sas_carrier="Нова пошта", sas_recipient_city="Київ"))
-		ol._check_delivery_address(
-			_order(sas_carrier="Нова пошта", sas_recipient_city="Київ", sas_recipient_region="Київська", sas_recipient_branch="1")
-		)
+			ol._check_delivery_address(_order(sas_carrier="Нова пошта", shipping_address_name="A-1"))
+		ol._check_delivery_address(_order(sas_carrier="Нова пошта", shipping_address_name="A-1", contact_person="C-1"))
 
 	# --- аванс → статус ---
 

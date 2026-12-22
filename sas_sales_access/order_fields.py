@@ -107,11 +107,13 @@ PICK_ROWS = [
 # Блок 2: одразу після підсумків таблиці товарів (кількість, сума): витрати і прибуток, віконка, статуси, оплата, доставка, ЗП.
 FLOW_ANCHOR = "net_total"
 FLOW_ROWS = [
-	_sec("sas_money_sec", "Витрати і прибуток", LVL_COST),
+	# витрати і прибуток замовлення — четверта колонка блоку «Підсумки» (кількість, суми), деталізація — окремий згорнутий розділ
+	_col("sas_money_col"),
 	_f("sas_cost_total", "Витрати, грн", "Currency", LVL_COST, read_only=1),
 	_f("sas_profit", "Прибуток, грн", "Currency", LVL_COST, read_only=1),
 	_f("sas_margin", "Маржа, % (від виручки)", "Percent", LVL_COST, read_only=1),
 	_f("sas_cost_fixed", "Витрати зафіксовано (історія, без формул)", "Check", LVL_COST, read_only=1),
+	("sas_costlines_sec", "З чого складаються витрати", "Section Break", {"permlevel": LVL_COST, "collapsible": 1}),
 	_f("sas_cost_lines", "З чого складаються витрати", "Table", LVL_COST, options="SAS Order Cost Line", read_only=1),
 
 	_sec("sas_window_sec", "Віконка", LVL_COST),
@@ -138,15 +140,10 @@ FLOW_ROWS = [
 	_f("sas_receipt_no", "Номер чека", "Data", LVL_PAY, allow_on_submit=1),
 	_f("sas_receipt_url", "Посилання на чек", "Data", LVL_PAY, options="URL", allow_on_submit=1),
 
-	_sec("sas_delivery_sec", "Доставка і одержувач"),
+	_sec("sas_delivery_sec", "Доставка"),
 	_f("sas_carrier", "Перевізник", "Select", options=_select(d.CARRIERS), allow_on_submit=1),
-	_f("sas_ttn", "ТТН", "Data", allow_on_submit=1),
-	_f("sas_recipient_name", "ПІБ одержувача", "Data", reqd=1),
-	_f("sas_recipient_phone", "Телефон одержувача", "Data", options="Phone", reqd=1),
 	_col("sas_delivery_col"),
-	_f("sas_recipient_city", "Населений пункт", "Data"),
-	_f("sas_recipient_region", "Область", "Data"),
-	_f("sas_recipient_branch", "Відділення", "Data"),
+	_f("sas_ttn", "ТТН", "Data", allow_on_submit=1),
 
 	_sec("sas_salary_sec", "ЗП менеджера", LVL_DIR_WRITE),
 	_f("sas_salary_percent", "ЗП, % від прибутку", "Percent", LVL_DIR_WRITE, read_only=1, allow_on_submit=1),
@@ -154,8 +151,8 @@ FLOW_ROWS = [
 	_f("sas_salary_payout", "Виплата ЗП", "Link", LVL_DIR_WRITE, options="SAS Salary Payout", read_only=1, allow_on_submit=1),
 ]
 
-# Окрема вкладка «Звірки» (бухгалтер) — друга після «Деталі»; її бачать лише директор і бухгалтер (рівень доступу 1).
-TAB_ANCHOR = "pricing_rules"  # останнє поле вкладки «Деталі»
+# Окрема вкладка «Звірки» (бухгалтер) — третя: «Деталі», «Адреса та контакт», «Звірки»; її бачать лише директор і бухгалтер (рівень доступу 1).
+TAB_ANCHOR = "company_contact_person"  # останнє поле вкладки «Адреса та контакт»: «Звірки» стоять третьою
 TAB_ROWS = [
 	("sas_order_tab", "Звірки", "Tab Break", {"permlevel": LVL_DIR_ACC}),
 	_sec("sas_reconcile_sec", "Звірка (бухгалтер)", LVL_DIR_ACC),
@@ -204,7 +201,11 @@ GRID_STANDARD = {
 GRID_RATE_FIELDS = {"sas_rate_manager": (1, 2), "sas_rate_client": (1, 2)}
 
 # Поля, яких більше немає (R-44): пакування і заточка — окремі товари; комісія за переказ — правило витрат.
-REMOVED_ORDER_FIELDS = ("sas_transfer_pct", "sas_transfer_amount", "sas_main_sec")
+REMOVED_ORDER_FIELDS = (
+	"sas_transfer_pct", "sas_transfer_amount", "sas_main_sec", "sas_money_sec",
+	# R-55: одержувач — стандартні «Адреса доставки» і «Контактна особа» замовлення
+	"sas_recipient_name", "sas_recipient_phone", "sas_recipient_city", "sas_recipient_region", "sas_recipient_branch",
+)
 REMOVED_ITEM_FIELDS = (
 	"sas_pack_amount", "sas_sharpen", "sas_sharpen_amount",
 	"sas_length_m", "sas_total_m", "sas_weld", "sas_weld_amount",  # R-49: спайка і полотно — окремі рядки
@@ -225,7 +226,7 @@ COST_CENTER_FIELDS = [
 # Властивості, які синхронізуються в уже створені Custom Field (create_custom_fields їх не оновлює).
 SYNC_PROPS = (
 	"label", "fieldtype", "options", "permlevel", "reqd", "default", "read_only", "allow_on_submit",
-	"precision", "in_standard_filter", "insert_after", "in_list_view", "columns", "hidden",
+	"precision", "in_standard_filter", "insert_after", "in_list_view", "columns", "hidden", "collapsible",
 )
 
 
@@ -307,6 +308,16 @@ def ensure_form_layout():
 		("taxes_section", "label", "Податки", "Data"),
 		("taxes_section", "collapsible", 1, "Check"),
 		# не використовуємо: субпідряд, дата доставки, правило доставки, Інкотермс; порожні розділи після злиття податків
+		("section_break_31", "label", "Підсумки", "Data"),
+		("section_break_31", "collapsible", 1, "Check"),
+		# вкладка «Адреса та контакт»: лише адреса клієнта, адреса доставки і контактна особа; склад і чужі адреси не потрібні
+		("dispatch_address_name", "hidden", 1, "Check"),
+		("dispatch_address", "hidden", 1, "Check"),
+		("col_break46", "hidden", 1, "Check"),
+		("company_address", "hidden", 1, "Check"),
+		("company_address_display", "hidden", 1, "Check"),
+		("column_break_92", "hidden", 1, "Check"),
+		("company_contact_person", "hidden", 1, "Check"),
 		("is_subcontracted", "hidden", 1, "Check"),
 		("delivery_date", "hidden", 1, "Check"),
 		("shipping_rule", "hidden", 1, "Check"),

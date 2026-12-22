@@ -148,19 +148,16 @@ def _check_documents(doc):
 
 
 def _check_delivery_address(doc):
+	"""R-55: одержувач — стандартні адреса доставки і контактна особа (вкладка «Адреса та контакт»); для самовивозу не потрібні."""
 	if doc.get("sas_carrier") in (None, "", SELF_PICKUP):
 		return
 	missing = [
 		label
-		for field, label in (
-			("sas_recipient_city", "населений пункт"),
-			("sas_recipient_region", "область"),
-			("sas_recipient_branch", "відділення"),
-		)
-		if not (doc.get(field) or "").strip()
+		for field, label in (("shipping_address_name", "адресу доставки"), ("contact_person", "контактну особу"))
+		if not doc.get(field)
 	]
 	if missing:
-		frappe.throw(_("Для доставки перевізником вкажіть: {0} (для самовивозу не потрібно)").format(", ".join(missing)))
+		frappe.throw(_("Для доставки перевізником оберіть: {0} (вкладка «Адреса та контакт»; для самовивозу не потрібно)").format(", ".join(missing)))
 
 
 def _auto_advance_status(doc):
@@ -272,6 +269,32 @@ def supplier_item_query(doctype, txt, searchfield, start, page_len, filters):
 		order by i.name limit %(start)s, %(len)s""",
 		{"supplier": supplier, "today": frappe.utils.nowdate(), "like": like, "start": cint(start), "len": cint(page_len) or 20},
 	)
+
+
+@frappe.whitelist()
+def preview_costs(doc):
+	"""Витрати, дохід і маржа по рядках та підсумок замовлення «на льоту» (R-55): без збереження, ті самі правила, що при збереженні.
+
+	Бачать лише директор і менеджер (бухгалтеру витрати недоступні)."""
+	from . import cost_rules
+	from .order_fields import DIRECTOR_ROLE, MANAGER_ROLE
+
+	if not ({DIRECTOR_ROLE, MANAGER_ROLE} & set(frappe.get_roles())):
+		return {}
+	order = frappe.get_doc(frappe.parse_json(doc))
+	prior = frappe.flags.mute_messages
+	frappe.flags.mute_messages = True  # попередження про збиток покаже збереження, а не кожен перерахунок
+	try:
+		cost_rules.apply_costs(order)
+	finally:
+		frappe.flags.mute_messages = prior
+	return {
+		"rows": [
+			{"name": r.name, "sas_row_cost": r.get("sas_row_cost"), "sas_row_profit": r.get("sas_row_profit"), "sas_row_margin": r.get("sas_row_margin")}
+			for r in order.get("items") or []
+		],
+		"sas_cost_total": order.get("sas_cost_total"), "sas_profit": order.get("sas_profit"), "sas_margin": order.get("sas_margin"),
+	}
 
 
 @frappe.whitelist()

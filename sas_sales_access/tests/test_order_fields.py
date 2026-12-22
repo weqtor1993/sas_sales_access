@@ -45,7 +45,7 @@ class TestOrderFields(IntegrationTestCase):
 	def test_reconcile_tab_is_second_and_for_director_and_accountant(self):
 		fields = frappe.get_meta("Sales Order").fields
 		tabs = [f.fieldname for f in fields if f.fieldtype == "Tab Break"]
-		self.assertEqual(tabs[0], "sas_order_tab")  # перша вкладка «Деталі» — без Tab Break, «Звірки» одразу за нею
+		self.assertEqual(tabs[:2], ["contact_info", "sas_order_tab"])  # «Деталі» (без Tab Break), «Адреса та контакт», «Звірки»
 		self.assertEqual(_field("Sales Order", "sas_order_tab").label, "Звірки")
 		self.assertEqual(_field("Sales Order", "sas_order_tab").permlevel, of.LVL_DIR_ACC)
 		self.assertEqual(set(of.ORDER_PERMS[of.LVL_DIR_ACC]), {of.DIRECTOR_ROLE, of.ACCOUNTANT_ROLE})
@@ -106,7 +106,7 @@ class TestOrderFields(IntegrationTestCase):
 			"sas_reconcile_date": of.LVL_DIR_ACC,
 			"sas_delivery_status": 0,
 			"sas_ttn": 0,
-			"sas_recipient_name": 0,
+			"shipping_address_name": 0,
 		}
 		for name, level in expected.items():
 			self.assertEqual(int(_field("Sales Order", name).permlevel or 0), level, name)
@@ -182,7 +182,6 @@ def _order(**kw):
 		"sas_payment_status": d.PAY_STATUS_UNPAID,
 		"sas_delivery_status": "в роботі",
 		"sas_docs_status": d.DOCS_NOT_NEEDED,
-		"sas_recipient_name": "Іван",
 		"items": [{"doctype": "Sales Order Item", "name": "row1", "item_code": "X", "qty": 1, "rate": 10}],
 	}
 	values.update(kw)
@@ -230,7 +229,7 @@ class TestOrderAccess(IntegrationTestCase):
 		before = _order(sas_payment_status=d.PAY_STATUS_PAID)
 		after = _order(sas_payment_status=d.PAY_STATUS_PAID, sas_delivery_status="в дорозі")
 		self._validate(before, after, MANAGER)  # лише статус доставки — можна
-		for change in ({"sas_recipient_name": "Петро"}, {"sas_ttn": "123"}, {"sas_advance": 5}):
+		for change in ({"sas_carrier": "Нова пошта"}, {"sas_ttn": "123"}, {"sas_advance": 5}):
 			with self.assertRaises(frappe.PermissionError, msg=str(change)):
 				self._validate(_order(sas_payment_status=d.PAY_STATUS_PAID), _order(sas_payment_status=d.PAY_STATUS_PAID, **change), MANAGER)
 
@@ -246,11 +245,11 @@ class TestOrderAccess(IntegrationTestCase):
 	def test_paid_order_editable_by_director_and_accountant(self):
 		for roles in (DIRECTOR, ACCOUNTANT):
 			before = _order(sas_payment_status=d.PAY_STATUS_PAID)
-			after = _order(sas_payment_status=d.PAY_STATUS_PAID, sas_recipient_name="Петро")
+			after = _order(sas_payment_status=d.PAY_STATUS_PAID, sas_ttn="Петро")
 			self._validate(before, after, roles)
 
 	def test_unpaid_order_editable_by_manager(self):
-		self._validate(_order(), _order(sas_recipient_name="Петро", sas_ttn="1"), MANAGER)
+		self._validate(_order(), _order(sas_ttn="1"), MANAGER)
 
 	def test_manager_cannot_set_signed_docs_status(self):
 		for status in (d.DOCS_ISSUED, d.DOCS_SENT):

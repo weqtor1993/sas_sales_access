@@ -176,9 +176,34 @@ function sas_saw_button(frm) {
 	grid.add_custom_button(SAS_SAW_BUTTON, () => sas_saw_dialog(frm)).appendTo(grid.grid_buttons);
 }
 
+// R-55: витрати, дохід і маржа по рядках та підсумок замовлення перераховуються одразу при зміні кількості, цін, способу оплати
+// (сервер рахує за тими самими правилами, що й при збереженні; у форму записуються лише розраховані поля).
+let SAS_PREVIEW_TIMER = null;
+function sas_schedule_preview(frm) {
+	if (sas_order_locked(frm) || frm.doc.sas_cost_fixed) return;
+	clearTimeout(SAS_PREVIEW_TIMER);
+	SAS_PREVIEW_TIMER = setTimeout(() => sas_preview_costs(frm), 700);
+}
+
+async function sas_preview_costs(frm) {
+	if (!frm.doc.sas_direction || !(frm.doc.items || []).some((r) => r.item_code)) return;
+	const r = await frappe.call({ method: "sas_sales_access.order_logic.preview_costs", args: { doc: JSON.stringify(frm.doc) }, freeze: false });
+	const out = r.message || {};
+	(out.rows || []).forEach((row) => {
+		const local = locals["Sales Order Item"][row.name];
+		if (!local) return;
+		["sas_row_cost", "sas_row_profit", "sas_row_margin"].forEach((f) => {
+			if (flt(local[f]) !== flt(row[f])) frappe.model.set_value("Sales Order Item", row.name, f, row[f]);
+		});
+	});
+	["sas_cost_total", "sas_profit", "sas_margin"].forEach((f) => {
+		if (out[f] !== undefined && out[f] !== null && flt(frm.doc[f]) !== flt(out[f])) frm.set_value(f, out[f]);
+	});
+}
+
 function sas_toggle_address(frm) {
 	const pickup = frm.doc.sas_carrier === "Самовивіз";
-	["sas_recipient_city", "sas_recipient_region", "sas_recipient_branch"].forEach((f) => {
+	["shipping_address_name", "contact_person"].forEach((f) => {
 		frm.toggle_reqd(f, !!frm.doc.sas_carrier && !pickup);
 	});
 }
@@ -195,6 +220,18 @@ frappe.ui.form.on("Sales Order", {
 		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
 		sas_toggle_address(frm);
+		if (frm.doc.customer && !sas_order_locked(frm)) {
+			// нова адреса чи контактна особа саме цього клієнта (потім її можна вибрати у вкладці «Адреса та контакт»)
+			const link = (doctype, label) => frm.add_custom_button(__(label), () => {
+				frappe.new_doc(doctype, { [doctype === "Address" ? "address_title" : "first_name"]: frm.doc.customer_name || frm.doc.customer }, (doc) => {
+					const row = frappe.model.add_child(doc, "Dynamic Link", "links");
+					row.link_doctype = "Customer";
+					row.link_name = frm.doc.customer;
+				});
+			}, __("Створити"));
+			link("Address", "Нова адреса клієнта");
+			link("Contact", "Нова контактна особа клієнта");
+		}
 		if (!frm.is_new() && frm.doc.sas_fop && !frm.doc.sas_invoice_no) {
 			frm.add_custom_button(__("Виписати рахунок"), () => {
 				frappe.call({
@@ -219,18 +256,21 @@ frappe.ui.form.on("Sales Order", {
 	sas_carrier(frm) {
 		sas_toggle_address(frm);
 	},
-	customer(frm) {
-		if (!frm.doc.customer) return;
-		frappe.db.get_value("Customer", frm.doc.customer, ["customer_name", "mobile_no"]).then((r) => {
-			const c = r.message || {};
-			if (!frm.doc.sas_recipient_name && c.customer_name) frm.set_value("sas_recipient_name", c.customer_name);
-			if (!frm.doc.sas_recipient_phone && c.mobile_no) frm.set_value("sas_recipient_phone", c.mobile_no);
-		});
+	sas_payment_method(frm) {
+		sas_schedule_preview(frm);
 	},
 });
 
 // Нові рядки одразу отримують напрямок і постачальника замовлення.
 frappe.ui.form.on("Sales Order Item", {
+	qty(frm) { sas_schedule_preview(frm); },
+	rate(frm) { sas_schedule_preview(frm); },
+	sas_price_supplier(frm) { sas_schedule_preview(frm); },
+	sas_price_currency(frm) { sas_schedule_preview(frm); },
+	sas_rate_manager(frm) { sas_schedule_preview(frm); },
+	sas_delivery_amount(frm) { sas_schedule_preview(frm); },
+	sas_extra_cost(frm) { sas_schedule_preview(frm); },
+	items_remove(frm) { sas_schedule_preview(frm); },
 	// R-53: вибрана позиція одразу отримує ціни, валюти і курси (сервер при збереженні рахує те саме).
 	item_code(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
