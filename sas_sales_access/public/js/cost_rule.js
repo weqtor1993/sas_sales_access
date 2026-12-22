@@ -1,5 +1,24 @@
 // TZ-07 R-44: правило витрат — довідник змінних (клік вставляє у формулу), «Перевірити формулу»,
 // «Які формули діють» (аналог рядка формул таблиці).
+const SAS_CHEATSHEET = `
+<h5>Як писати формулу</h5>
+<table class="table table-sm table-bordered">
+<thead><tr><th>Що</th><th>Як записати</th><th>Приклад</th></tr></thead><tbody>
+<tr><td>Плюс, мінус</td><td><code>+</code> &nbsp; <code>-</code></td><td><code>ціна_входу + спайка</code></td></tr>
+<tr><td>Помножити, поділити</td><td><code>*</code> &nbsp; <code>/</code></td><td><code>к_сть * ціна_входу * курс_входу</code></td></tr>
+<tr><td>Дужки (порядок дій)</td><td><code>( )</code></td><td><code>(ціна_входу + спайка) * 1.02</code></td></tr>
+<tr><td>Степінь</td><td><code>**</code></td><td><code>довжина ** 2</code></td></tr>
+<tr><td>Відсотки і дроби</td><td>десяткова <b>крапка</b>, без знака %: 1,5 % = <code>0.015</code> (або режим «Відсоток від бази»)</td><td><code>0.015 * сума_клієнта</code></td></tr>
+<tr><td>Більше / менше / дорівнює</td><td><code>&gt;</code> &nbsp; <code>&lt;</code> &nbsp; <code>&gt;=</code> &nbsp; <code>&lt;=</code> &nbsp; <code>==</code> (дорівнює) &nbsp; <code>!=</code> (не дорівнює)</td><td><code>к_сть &gt;= 10</code></td></tr>
+<tr><td>«І», «або», «не»</td><td><code>and</code> &nbsp; <code>or</code> &nbsp; <code>not</code></td><td><code>к_сть &gt; 5 and довжина &gt; 2</code></td></tr>
+<tr><td>Якщо… то… інакше…</td><td><code>значення_1 if умова else значення_2</code></td><td><code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code></td></tr>
+<tr><td>Менше / більше з двох</td><td><code>min(a, b)</code> &nbsp; <code>max(a, b)</code></td><td><code>max(сума_клієнта - витрати_до_цього, 0)</code></td></tr>
+<tr><td>Модуль, округлення</td><td><code>abs(x)</code> &nbsp; <code>round(x, 2)</code></td><td><code>round(ціна_входу * курс_входу, 2)</code></td></tr>
+<tr><td>Умова як множник (1 чи 0)</td><td><code>(умова) * значення</code></td><td><code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code></td></tr>
+</tbody></table>
+<p class="text-muted">Назви змінних — лише з таблиці нижче, точно так, з нижнім підкресленням. Результат — гривні на один рядок замовлення. Ділення на нуль дає 0. Не підходить: текст у лапках для обчислень, а також дужки <code>[ ]</code> і <code>{ }</code>.</p>
+<h5>Змінні (клік вставляє у формулу)</h5>`;
+
 function sas_formula_viewer() {
 	const dialog = new frappe.ui.Dialog({
 		title: __("Які формули діють"),
@@ -36,7 +55,7 @@ frappe.ui.form.on("SAS Cost Rule", {
 			frm.set_df_property(
 				"help_html",
 				"options",
-				`<p class="text-muted">Клікніть на назву, щоб вставити її у формулу. Формула пишеться як у таблиці: <code>(метраж if метраж else к_сть) * ціна_входу * курс_входу + спайка</code></p><table class="table table-sm"><tbody>${rows}</tbody></table>`,
+				`${SAS_CHEATSHEET}<table class="table table-sm"><tbody>${rows}</tbody></table>`,
 			);
 			frm.refresh_field("help_html");
 			frm.fields_dict.help_html.$wrapper.off("click.sas").on("click.sas", ".sas-var", (e) => {
