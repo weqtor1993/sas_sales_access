@@ -14,6 +14,8 @@ DEFAULT_WAREHOUSES = ("Finished Goods", "Goods In Transit", "Work In Progress", 
 
 
 def execute():
+	if not frappe.db.exists("DocType", "SAS FOP"):  # довідник видалено (R-59)
+		return
 	from sas_sales_access import order_fields
 
 	order_fields.ensure_order_fields()  # поля складу

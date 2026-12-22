@@ -6,6 +6,11 @@ from sas_sales_access.dictionaries import FOP_CASH_CODE, FOP_REAL_CODES, PAYMENT
 
 
 def execute():
+	if not frappe.db.exists("DocType", "SAS FOP"):  # довідник видалено (R-59): ФОПи — склади
+		for name in PAYMENT_METHODS:
+			if not frappe.db.exists("Mode of Payment", name):
+				frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": name, "type": "General", "enabled": 1}).insert(ignore_permissions=True)
+		return
 	for code in FOP_REAL_CODES:
 		_ensure_fop(code, {"title": code})
 	_ensure_fop(FOP_CASH_CODE, {"title": "💰 Готівка", "is_cash": 1})

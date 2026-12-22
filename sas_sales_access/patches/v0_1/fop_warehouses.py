@@ -8,6 +8,8 @@ import frappe
 
 
 def execute():
+	if not frappe.db.exists("DocType", "SAS FOP"):  # довідник видалено (R-59)
+		return
 	company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.db.get_value("Company", {}, "name")
 	if not company:
 		return
