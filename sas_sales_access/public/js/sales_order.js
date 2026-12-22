@@ -1,6 +1,6 @@
 // TZ-07 T4.2 (R-44): вигляд замовлення за типом розрахунку напрямку, кнопка «Виписати рахунок»,
 // підстановка одержувача з картки клієнта.
-const SAS_SAW_BUTTON = "Стрічкове полотно";
+const SAS_SAW_BUTTON = "Додати стрічкове полотно";
 const SAS_SAW_GROUP = "Стрічкові пили";
 const SAS_WINDOW_COLUMNS = ["sas_price_in_usd"];
 const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_batch_no", "sas_batch_profit", "sas_eur_usd", "sas_eur_usd_actual", "sas_transfer_pct_actual"];
@@ -8,12 +8,7 @@ const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_batch_no", "sas_batch_profit",
 function sas_apply_calc_type(frm) {
 	const cc = frm.doc.cost_center;
 	const apply = (kind) => {
-		const saw = kind === "пили";
 		const win = kind === "віконка";
-		frm.remove_custom_button(__(SAS_SAW_BUTTON));
-		if (saw && frm.doc.docstatus === 0 && frm.doc.sas_payment_status !== "оплачено") {
-			frm.add_custom_button(__(SAS_SAW_BUTTON), () => sas_saw_dialog(frm));
-		}
 		frm.fields_dict.items.grid.set_column_disp(SAS_WINDOW_COLUMNS, win);
 		SAS_WINDOW_FIELDS.forEach((f) => frm.toggle_display(f, win));
 	};
@@ -65,6 +60,14 @@ function sas_saw_dialog(frm) {
 	dialog.show();
 }
 
+// Кнопка у блоці кнопок таблиці «Товари» — одразу після «Додати рядок» / «Додати кілька». Бачать усі, не залежить від напрямку.
+function sas_saw_button(frm) {
+	const grid = frm.fields_dict.items.grid;
+	grid.clear_custom_buttons();
+	if (frm.doc.docstatus !== 0 || frm.doc.sas_payment_status === "оплачено") return;
+	grid.add_custom_button(SAS_SAW_BUTTON, () => sas_saw_dialog(frm)).appendTo(grid.grid_buttons);
+}
+
 function sas_toggle_address(frm) {
 	const pickup = frm.doc.sas_carrier === "Самовивіз";
 	["sas_recipient_city", "sas_recipient_region", "sas_recipient_branch"].forEach((f) => {
@@ -76,6 +79,7 @@ frappe.ui.form.on("Sales Order", {
 	refresh(frm) {
 		sas_apply_calc_type(frm);
 		sas_toggle_address(frm);
+		sas_saw_button(frm);
 		if (!frm.is_new() && frm.doc.sas_fop && !frm.doc.sas_invoice_no) {
 			frm.add_custom_button(__("Виписати рахунок"), () => {
 				frappe.call({
