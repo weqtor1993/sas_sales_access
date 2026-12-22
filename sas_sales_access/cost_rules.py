@@ -15,7 +15,6 @@ from frappe.utils import flt, getdate, nowdate
 from . import dictionaries as d
 
 BASE_SUM = "Сума клієнта (рядка)"
-BASE_PURCHASE = "Закупівля, грн"
 MODE_PCT = "Відсоток від бази"
 MODE_FORMULA = "Формула"
 
@@ -43,10 +42,7 @@ VARIABLES = {
 	"спайка": "сума спайки з прайсу, грн (0, якщо зварку не обрано)",
 	"доставка": "доставка з рядка, грн",
 	"дод_витрати": "додаткові витрати з рядка, грн",
-	"закупівля": "сталь: (метраж чи к-сть) × ціна_входу × курс_входу; віконка: к-сть × вхід × коеф_євро_долар × курс_usd",
-	"комісія_новапей": "NovaPay, грн: % з налаштувань × сума_клієнта, лише при накладному платежі",
-	"комісія_постачальника": "закладений % постачальника (з його умов) × сума_клієнта, грн",
-	"комісія_пдв": "ПДВ, грн: допомога з чужим товаром (метод 1) + власний ПДВ, що знімає % від суми (метод 2а)",
+	"новапей_відсоток": "% NovaPay з «Налаштувань курсів» (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — множте на накладний_платіж",
 	"закладений_відсоток": "закладений % постачальника з його умов (частка: 0,005 = 0,5 %)",
 	"пдв_допомога": "% допомоги з ПДВ (метод 1) для «ПДВ Омікс» і «ПДВ Аллтех» (частка)",
 	"пдв_свій": "% ПДВ за свій товар (частка; лише при способі «ПДВ»)",
@@ -118,7 +114,7 @@ def describe_formulas(cost_center=None, supplier=None, payment_method=None, on_d
 	rows = []
 	for rule in find_rules(supplier or None, cost_center or None, payment_method or None, on_date or nowdate()):
 		formula = rule.formula if rule.mode == MODE_FORMULA else (
-			f"{flt(rule.pct):g} % від {'закупівлі' if rule.base == BASE_PURCHASE else 'суми клієнта'}"
+			f"{flt(rule.pct):g} % від суми клієнта"
 		)
 		scope = {"Усі": "усі", "Напрямок": rule.direction, "Постачальник": rule.supplier}[rule.scope_type]
 		rows.append({
@@ -198,17 +194,13 @@ def row_variables(doc, row, on_date):
 		direction = row.get("cost_center") or doc.get("cost_center")
 		rate_usd = flt((rates.resolve("USD", row.get("supplier"), direction, on_date) or {}).get("manager"))
 	price = flt(row.get("sas_price_supplier"))
-	steel = (flt(row.get("sas_total_m")) if length else qty) * price
-	purchase = steel * eur_usd * rate_usd if eur_usd else steel * fx
 	reserve = flt((terms or {}).get("reserve_pct")) / 100
 	helper = _helper_pct(method, on_date)
 	own_mode = VAT_OWN_MODES.get((terms or {}).get("vat_own_mode") or "", 0) if method == d.PAY_VAT else 0
 	total = flt(row.get("amount"))
 	own_pct = flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0
 	return {
-		"комісія_новапей": novapay_pct() / 100 * total if method == d.PAY_COD else 0.0,
-		"комісія_постачальника": reserve * total,
-		"комісія_пдв": helper * total + (own_mode == 1) * own_pct * total,
+		"новапей_відсоток": novapay_pct() / 100,
 		"сума_клієнта": flt(row.get("amount")),
 		"к_сть": qty,
 		"довжина": length,
@@ -220,7 +212,6 @@ def row_variables(doc, row, on_date):
 		"курс_клієнта": flt(row.get("sas_rate_client")),
 		"курс_usd": rate_usd,
 		"коеф_євро_долар": eur_usd,
-		"закупівля": purchase,
 		"спайка": flt(row.get("sas_weld_amount")) if row.get("sas_weld") else 0.0,
 		"доставка": flt(row.get("sas_delivery_amount")),
 		"дод_витрати": flt(row.get("sas_extra_cost")),
@@ -241,9 +232,9 @@ def row_costs(doc, row, on_date):
 	lines = []
 	for rule in find_rules(row.get("supplier"), direction, doc.get("sas_payment_method"), on_date):
 		if rule.mode == MODE_PCT:
-			base = values["закупівля"] if rule.base == BASE_PURCHASE else values["сума_клієнта"]
+			base = values["сума_клієнта"]
 			amount = flt(rule.pct) / 100 * base
-			text = f"{flt(rule.pct):g} % від {'закупівлі' if rule.base == BASE_PURCHASE else 'суми клієнта'} ({base:,.2f})"
+			text = f"{flt(rule.pct):g} % від суми клієнта ({base:,.2f})"
 		else:
 			amount = evaluate(rule.formula, values)
 			text = explain(rule.formula, values)

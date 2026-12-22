@@ -106,7 +106,7 @@ frappe.ui.form.on("SAS Cost Rule", {
 			frappe.prompt(
 				fields,
 				(values) => {
-					const formula = frm.doc.mode === "Формула" ? frm.doc.formula : `${(frm.doc.pct || 0) / 100} * ${frm.doc.base === "Закупівля, грн" ? "закупівля" : "сума_клієнта"}`;
+					const formula = frm.doc.mode === "Формула" ? frm.doc.formula : `${(frm.doc.pct || 0) / 100} * ${"сума_клієнта"}`;
 					frappe.call("sas_sales_access.cost_rules.test_formula", { formula, values: JSON.stringify(values) }).then((r) => {
 						const m = r.message || {};
 						frappe.msgprint(m.error ? `Помилка: ${m.error}` : `Формула: <code>${formula}</code><br>Результат: <b>${m.result}</b> грн`);

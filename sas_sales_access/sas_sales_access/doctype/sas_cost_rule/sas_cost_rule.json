@@ -132,7 +132,7 @@
    "fieldname": "base",
    "fieldtype": "Select",
    "label": "Від чого",
-   "options": "Сума клієнта (рядка)\nЗакупівля, грн",
+   "options": "Сума клієнта (рядка)",
    "default": "Сума клієнта (рядка)",
    "depends_on": "eval:doc.mode=='Відсоток від бази'"
   },
