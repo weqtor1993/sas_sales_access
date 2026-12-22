@@ -138,9 +138,11 @@ class TestCostRules(IntegrationTestCase):
 		with patch.object(cr, "_terms", return_value=terms):
 			return self._costs(row, sas_payment_method=method)
 
-	def test_vat_own_mode_1_inside_formula(self):
-		# S = 1000, собівартість 800, p = 20 %: власний ПДВ знімає 200
-		self.assertEqual(self._vat("знімає % від суми клієнта")[MAIN], 1000.0)
+	def test_vat_own_modes(self):
+		# S = 1000, собівартість 800, p = 20 %
+		self.assertEqual(self._vat("знімає % від суми клієнта")[MAIN], 1000.0)  # 800 + 200
+		self.assertEqual(self._vat("зараховує % від суми клієнта як прибуток")[MAIN], 800.0)  # витрати = (1 − 20 %) × S
+		self.assertEqual(self._vat("зменшує чистий прибуток на %")[MAIN], 840.0)  # 800 + 20 % × (1000 − 800)
 
 	def test_vat_own_only_with_vat_method(self):
 		self.assertEqual(self._vat("знімає % від суми клієнта", method=d.PAY_PP)[MAIN], 800.0)

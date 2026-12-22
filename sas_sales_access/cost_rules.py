@@ -44,9 +44,7 @@ VARIABLES = {
 	"дод_витрати": "додаткові витрати з рядка, грн",
 	"новапей_відсоток": "% NovaPay з «Налаштувань курсів» (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — множте на накладний_платіж",
 	"закладений_відсоток": "закладений % постачальника з його умов (частка: 0,005 = 0,5 %)",
-	"пдв_допомога": "% допомоги з ПДВ (метод 1) для «ПДВ Омікс» і «ПДВ Аллтех» (частка)",
-	"пдв_свій": "% ПДВ за свій товар (частка; лише при способі «ПДВ»)",
-	"пдв_свій_режим": "1 — знімає %, 2 — зараховує % як прибуток, 3 — зменшує чистий прибуток",
+	"пдв": "ПДВ, грн: за способом оплати і умовами постачальника (допомога з чужим товаром; власний ПДВ — знімає %, зараховує % як прибуток, зменшує чистий прибуток). 0, якщо не застосовується",
 	"спосіб_оплати": "спосіб оплати (текст)",
 	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
 	"витрати_до_цього": "витрати рядка, пораховані складовими з меншим порядком",
@@ -178,6 +176,7 @@ def _helper_pct(method, on_date):
 
 
 def row_variables(doc, row, on_date):
+	"""(змінні для формул, параметри ПДВ: режим, частка власного ПДВ, частка допомоги)."""
 	from . import rates
 
 	method = doc.get("sas_payment_method") or ""
@@ -197,9 +196,8 @@ def row_variables(doc, row, on_date):
 	reserve = flt((terms or {}).get("reserve_pct")) / 100
 	helper = _helper_pct(method, on_date)
 	own_mode = VAT_OWN_MODES.get((terms or {}).get("vat_own_mode") or "", 0) if method == d.PAY_VAT else 0
-	total = flt(row.get("amount"))
 	own_pct = flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0
-	return {
+	values = {
 		"новапей_відсоток": novapay_pct() / 100,
 		"сума_клієнта": flt(row.get("amount")),
 		"к_сть": qty,
@@ -216,21 +214,31 @@ def row_variables(doc, row, on_date):
 		"доставка": flt(row.get("sas_delivery_amount")),
 		"дод_витрати": flt(row.get("sas_extra_cost")),
 		"закладений_відсоток": reserve,
-		"пдв_допомога": helper,
-		"пдв_свій": own_pct,
-		"пдв_свій_режим": own_mode,
+		"пдв": 0.0,
 		"спосіб_оплати": method,
 		"накладний_платіж": 1 if method == d.PAY_COD else 0,
 		"витрати_до_цього": 0.0,
 	}
+	return values, (own_mode, own_pct, helper)
 
 
-def row_costs(doc, row, on_date):
-	"""[(правило, складова, сума, пояснення)] для рядка."""
-	values = row_variables(doc, row, on_date)
-	direction = row.get("cost_center") or doc.get("cost_center")
+def _vat_amount(vat, total, base_cost):
+	"""Сума ПДВ рядка. `base_cost` — витрати без ПДВ (потрібні режимам 2 і 3)."""
+	own_mode, own_pct, helper = vat
+	amount = helper * total
+	if own_mode == 1:  # постачальник знімає % від суми клієнта
+		amount += own_pct * total
+	elif own_mode == 2:  # зараховує % від суми як прибуток: витрати = (1 − %) × сума
+		amount += (1 - own_pct) * total - base_cost
+	elif own_mode == 3:  # зменшує чистий прибуток на %
+		amount += own_pct * max(total - base_cost, 0)
+	return amount
+
+
+def _run_rules(rules, values):
 	lines = []
-	for rule in find_rules(row.get("supplier"), direction, doc.get("sas_payment_method"), on_date):
+	values["витрати_до_цього"] = 0.0
+	for rule in rules:
 		if rule.mode == MODE_PCT:
 			base = values["сума_клієнта"]
 			amount = flt(rule.pct) / 100 * base
@@ -241,6 +249,20 @@ def row_costs(doc, row, on_date):
 		amount = round(amount, 2)
 		values["витрати_до_цього"] = round(values["витрати_до_цього"] + amount, 2)
 		lines.append((rule.name, rule.component, amount, text))
+	return lines
+
+
+def row_costs(doc, row, on_date):
+	"""[(правило, складова, сума, пояснення)] для рядка.
+
+	Два проходи: спершу формули з `пдв` = 0, потім `пдв` рахується від одержаних витрат і формули рахуються знову."""
+	values, vat = row_variables(doc, row, on_date)
+	direction = row.get("cost_center") or doc.get("cost_center")
+	rules = find_rules(row.get("supplier"), direction, doc.get("sas_payment_method"), on_date)
+	lines = _run_rules(rules, values)
+	if (vat[0] or vat[2]) and any(r.mode == MODE_FORMULA and "пдв" in (r.formula or "") for r in rules):
+		values["пдв"] = round(_vat_amount(vat, values["сума_клієнта"], sum(line[2] for line in lines)), 2)
+		lines = _run_rules(rules, values)
 	return lines
 
 
