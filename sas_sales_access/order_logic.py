@@ -61,11 +61,12 @@ def prepare_order(doc, method=None):
 				row.cost_center = direction
 	_set_fop_warehouse(doc)
 	# дата доставки не використовується, але ERPNext її вимагає
-	date = doc.get("transaction_date") or frappe.utils.nowdate()
-	if not doc.get("delivery_date"):
+	# (порожня або раніша за дату замовлення дата ERPNext не пропустить — ставимо дату замовлення; менеджер її не бачить і не вводить)
+	date = frappe.utils.getdate(doc.get("transaction_date") or frappe.utils.nowdate())
+	if not doc.get("delivery_date") or frappe.utils.getdate(doc.delivery_date) < date:
 		doc.delivery_date = date
 	for row in doc.get("items") or []:
-		if not row.get("delivery_date"):
+		if not row.get("delivery_date") or frappe.utils.getdate(row.delivery_date) < date:
 			row.delivery_date = doc.delivery_date
 	rates.fill_order_rates(doc)
 	cost_rules.fill_client_prices(doc)

@@ -100,7 +100,7 @@ PICK_ROWS = [
 	_f("sas_buyer_type", "Тип покупця", "Select", options=_select(d.BUYER_TYPES)),
 	_col("sas_main_col"),
 	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
-	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, in_standard_filter=1),
+	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, default=AD_CHANNEL_VALUES[0], in_standard_filter=1),
 	_f("sas_purchase_no", "Номер покупки клієнта (LTV)", "Int", read_only=1),
 ]
 
@@ -358,6 +358,7 @@ def ensure_form_layout():
 		("company_contact_person", "hidden", 1, "Check"),
 		("is_subcontracted", "hidden", 1, "Check"),
 		("delivery_date", "hidden", 1, "Check"),
+		("delivery_date", "reqd", 0, "Check"),
 		("shipping_rule", "hidden", 1, "Check"),
 		("incoterm", "hidden", 1, "Check"),
 		("named_place", "hidden", 1, "Check"),
@@ -377,6 +378,7 @@ def ensure_form_layout():
 			_set_property("Sales Order Item", fieldname, "label", label, "Data")
 	if frappe.get_meta("Sales Order Item").get_field("delivery_date"):
 		_set_property("Sales Order Item", "delivery_date", "hidden", 1, "Check")
+		_set_property("Sales Order Item", "delivery_date", "reqd", 0, "Check")
 	for fieldname, (in_list, width) in GRID_RATE_FIELDS.items():
 		name = f"Sales Order Item-{fieldname}"
 		if frappe.db.exists("Custom Field", name):

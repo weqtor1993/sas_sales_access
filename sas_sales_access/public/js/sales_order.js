@@ -217,6 +217,8 @@ frappe.ui.form.on("Sales Order", {
 		frm.set_query("item_code", "items", () => ({
 			query: "sas_sales_access.order_logic.supplier_item_query", filters: { supplier: frm.doc.sas_supplier || "" },
 		}));
+		// R-58: менеджер нового замовлення — поточний користувач (змінювати може лише директор), рекламний канал за замовчуванням — «База»
+		if (frm.is_new() && !frm.doc.sas_manager) frm.set_value("sas_manager", frappe.session.user);
 		frm.set_query("sas_fop", () => ({ filters: { sas_is_fop: 1, disabled: 0 } }));
 		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
