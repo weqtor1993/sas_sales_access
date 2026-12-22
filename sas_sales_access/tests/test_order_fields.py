@@ -36,6 +36,12 @@ class TestOrderFields(IntegrationTestCase):
 			if row[2] not in ("Section Break", "Column Break"):
 				self.assertIsNotNone(_field("Sales Order Item", row[0]), row[0])
 
+	def test_direction_and_supplier_block_is_before_items(self):
+		fields = [f.fieldname for f in frappe.get_meta("Sales Order").fields]
+		self.assertLess(fields.index("sas_direction"), fields.index("sec_warehouse"))
+		self.assertLess(fields.index("sas_supplier"), fields.index("items"))
+		self.assertEqual(_field("Sales Order", "sas_supplier").options, "Supplier")
+
 	def test_sales_source_is_mandatory_without_blank_choice(self):
 		f = _field("Sales Order", "sas_sales_source")
 		self.assertEqual(f.reqd, 1)

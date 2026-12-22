@@ -47,11 +47,63 @@ def seed_calc_types():
 
 def validate_order_logic(doc, method=None):
 	before = doc.get_doc_before_save()
+	_check_direction_supplier(doc, before)
 	_check_documents(doc)
 	_check_delivery_address(doc)
 	_auto_advance_status(doc)
 	_set_purchase_no(doc)
 	_clear_foreign_direction_fields(doc)
+
+
+def _check_direction_supplier(doc, before):
+	"""R-51: замовлення = один напрямок + один постачальник; позиції мають їм відповідати.
+
+	Нове замовлення без напрямку чи постачальника не зберігається. Старі замовлення без постачальника (тестові, історія)
+	не перевіряються. `sas_direction` дублюється в `cost_center` — на ньому тримаються правила витрат."""
+	legacy = bool(before) and not before.get("sas_supplier")
+	if not doc.get("sas_direction") and doc.get("cost_center") and before and not before.get("sas_direction"):
+		doc.sas_direction = doc.cost_center  # старе замовлення: напрямок був у стандартному полі
+	if legacy:
+		if doc.get("sas_direction"):
+			doc.cost_center = doc.sas_direction
+		return
+	missing = []
+	if not doc.get("sas_direction"):
+		missing.append(_("напрямок"))
+	if not doc.get("sas_supplier"):
+		missing.append(_("постачальника"))
+	if missing:
+		frappe.throw(_("Оберіть {0} замовлення — без цього не можна додавати і зберігати товари").format(" і ".join(missing)))
+	doc.cost_center = doc.sas_direction
+	known = {r.get("name") for r in (before.get("items") if before else None) or []}
+	bad_dir, bad_sup = [], []
+	for idx, row in enumerate(doc.get("items") or [], 1):
+		if known and row.get("name") in known:  # збережений рядок: перевіряємо те, що в ньому записано
+			if row.get("supplier") and row.supplier != doc.sas_supplier:
+				bad_sup.append(idx)
+			if row.get("cost_center") and row.cost_center != doc.sas_direction:
+				bad_dir.append(idx)
+			continue
+		if row.get("supplier") and row.supplier != doc.sas_supplier:  # новий рядок: вручну вибрано чужого постачальника
+			bad_sup.append(idx)
+		row.supplier = doc.sas_supplier
+		row.cost_center = doc.sas_direction
+	if before and known and before.get("sas_direction") != doc.sas_direction:
+		bad_dir = sorted({*bad_dir, *(i for i, r in enumerate(doc.get("items") or [], 1) if r.get("name") in known)})
+	if before and known and before.get("sas_supplier") != doc.sas_supplier:
+		bad_sup = sorted({*bad_sup, *(i for i, r in enumerate(doc.get("items") or [], 1) if r.get("name") in known)})
+	if not (bad_dir or bad_sup):
+		return
+	parts = []
+	if bad_dir:
+		parts.append(_("напрямку «{0}» (рядки {1})").format(doc.sas_direction, ", ".join(map(str, bad_dir))))
+	if bad_sup:
+		parts.append(_("постачальнику «{0}» (рядки {1})").format(doc.sas_supplier, ", ".join(map(str, bad_sup))))
+	frappe.throw(
+		_("Додані позиції не відповідають {0}. Видаліть ці позиції або поверніть попередній вибір.").format(
+			_(" і ").join(parts)
+		)
+	)
 
 
 def _check_documents(doc):
@@ -176,6 +228,32 @@ def _supplier_limits(user=None):
 
 	allowed = {p.get("doc") for p in (get_user_permissions(user).get("Supplier") or [])}
 	return allowed or None
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def order_supplier_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Постачальники для замовлення (R-51): у напрямку «пили» — ті, що мають ціни на стрічкові пили; в інших — усі з поточними
+	закупівельними цінами. Менеджер бачить лише своїх (R-46), адміністратор — усіх."""
+	direction = (filters or {}).get("direction") if isinstance(filters, dict) else None
+	if direction and calc_type(direction) == CALC_SAW:
+		return saw_supplier_query(doctype, txt, searchfield, start, page_len, filters)
+	names = set(frappe.db.sql_list(
+		"""select distinct supplier from `tabItem Price` where buying = 1 and ifnull(supplier, '') != ''
+		and (valid_from is null or valid_from <= %(today)s) and (valid_upto is null or valid_upto >= %(today)s)""",
+		{"today": frappe.utils.nowdate()},
+	))
+	limits = _supplier_limits()
+	if limits is not None:
+		names &= limits
+	if not names:
+		return []
+	like = f"%{txt}%"
+	return frappe.db.sql(
+		"""select name, supplier_name from `tabSupplier` where name in %(names)s and disabled = 0
+		and (name like %(like)s or supplier_name like %(like)s) order by supplier_name limit %(start)s, %(len)s""",
+		{"names": tuple(names), "like": like, "start": cint(start), "len": cint(page_len) or 20},
+	)
 
 
 @frappe.whitelist()

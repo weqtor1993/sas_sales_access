@@ -188,11 +188,22 @@ SYNC_PROPS = (
 )
 
 
+# R-51: напрямок і постачальник замовлення — окремий блок перед «Складом» і таблицею товарів.
+# `sas_direction` дублюється в стандартне `cost_center` (на ньому тримаються правила витрат), див. order_logic.
+PICK_ANCHOR = "ignore_pricing_rule"
+PICK_ROWS = [
+	_sec("sas_pick_sec", "Напрямок і постачальник"),
+	_f("sas_direction", "Напрямок", "Link", options="Cost Center", in_standard_filter=1),
+	_col("sas_pick_col"),
+	_f("sas_supplier", "Постачальник", "Link", options="Supplier", in_standard_filter=1),
+]
+
+
 def order_fields():
 	"""Custom Field для Sales Order (рівень шапки)."""
 	meta = frappe.get_meta("Sales Order")
 	std = [f.fieldname for f in meta.fields if not f.fieldname.startswith("sas_")]
-	return _chain(std[-1], ORDER_ROWS)
+	return _chain(PICK_ANCHOR, PICK_ROWS) + _chain(std[-1], ORDER_ROWS)
 
 
 def item_fields():

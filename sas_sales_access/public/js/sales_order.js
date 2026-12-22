@@ -5,15 +5,42 @@ const SAS_SAW_GROUP = "Стрічкові пили";
 const SAS_WINDOW_COLUMNS = ["sas_price_in_usd"];
 const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_batch_no", "sas_batch_profit", "sas_eur_usd", "sas_eur_usd_actual", "sas_transfer_pct_actual"];
 
+// Тип розрахунку напрямку беремо один раз на напрямок (кеш) — кнопка полотна з'являється одразу після вибору напрямку.
+const SAS_KIND_CACHE = {};
+function sas_kind(cc) {
+	if (!cc) return Promise.resolve("стандартний");
+	if (!SAS_KIND_CACHE[cc]) {
+		SAS_KIND_CACHE[cc] = frappe.db.get_value("Cost Center", cc, "sas_calc_type").then((r) => (r.message || {}).sas_calc_type || "стандартний");
+	}
+	return SAS_KIND_CACHE[cc];
+}
+
+// R-51: замовлення = один напрямок + один постачальник. Поки їх не вибрано, товари недоступні.
+function sas_order_locked(frm) {
+	return frm.doc.docstatus !== 0 || frm.doc.sas_payment_status === "оплачено";
+}
+
+function sas_apply_pick(frm) {
+	const ready = !!(frm.doc.sas_direction && frm.doc.sas_supplier);
+	// збережені замовлення (у т.ч. старі без постачальника) не ховаємо; вимога діє для нового замовлення
+	const open = sas_order_locked(frm) || ready || !frm.is_new();
+	const need = !sas_order_locked(frm) && (frm.is_new() || !!frm.doc.sas_supplier);
+	frm.toggle_reqd("sas_direction", need);
+	frm.toggle_reqd("sas_supplier", need);
+	["items", "sec_warehouse"].forEach((f) => frm.toggle_display(f, open));
+	frm.set_intro(open ? "" : __("Спершу виберіть напрямок і постачальника — після цього можна додавати товари."), "orange");
+}
+
 function sas_apply_calc_type(frm) {
-	const cc = frm.doc.cost_center;
+	const cc = frm.doc.sas_direction || frm.doc.cost_center;
 	const apply = (kind) => {
 		const win = kind === "віконка";
+		frm.__sas_kind = kind;
+		sas_saw_button(frm);
 		frm.fields_dict.items.grid.set_column_disp(SAS_WINDOW_COLUMNS, win);
 		SAS_WINDOW_FIELDS.forEach((f) => frm.toggle_display(f, win));
 	};
-	if (!cc) return apply("стандартний");
-	frappe.db.get_value("Cost Center", cc, "sas_calc_type").then((r) => apply((r.message || {}).sas_calc_type || "стандартний"));
+	sas_kind(cc).then(apply);
 }
 
 // R-49/R-50: кнопка-помічник «Додати стрічкове полотно». Діалог показує полотна, що вже є в замовленні (працює в обидва боки):
@@ -83,30 +110,19 @@ async function sas_saw_dialog(frm) {
 				fieldname: "saws", fieldtype: "Table", label: __("Полотно"), cannot_add_rows: false, in_place_edit: true,
 				data: existing,
 				fields: [
-					{
-						fieldname: "supplier", fieldtype: "Link", options: "Supplier", label: __("Постачальник"), in_list_view: 1, reqd: 1, columns: 2,
-						// лише постачальники полотна; менеджер бачить своїх (права на сервері)
-						get_query: () => ({ query: "sas_sales_access.order_logic.saw_supplier_query" }),
-						onchange() {
-							if (!this.doc) return;
-							this.doc.item_code = "";
-							this.doc.weld_item = "";
-							this.grid_row.refresh_field("item_code");
-							this.grid_row.refresh_field("weld_item");
-						},
-					},
+					// постачальник береться із замовлення (R-51), у діалозі його не вибирають
+					{ fieldname: "supplier", fieldtype: "Link", options: "Supplier", hidden: 1, default: frm.doc.sas_supplier },
 					{
 						fieldname: "item_code", fieldtype: "Link", options: "Item", label: __("Полотно"), in_list_view: 1, reqd: 1, columns: 3,
-						// поки не вибрано постачальника — поле недоступне; далі лише полотна цього постачальника
-						read_only_depends_on: "eval:!doc.supplier",
-						get_query: (doc) => ({ query: "sas_sales_access.order_logic.saw_item_query", filters: { supplier: (doc || {}).supplier || "" } }),
+						// лише полотна постачальника замовлення
+						get_query: () => ({ query: "sas_sales_access.order_logic.saw_item_query", filters: { supplier: frm.doc.sas_supplier || "" } }),
 						onchange() {
 							const doc = this.doc, grid_row = this.grid_row;
 							if (!doc || !doc.item_code) return;
 							// спайка зі зв'язку на ціні полотна у цього постачальника
 							frappe.call({
 								method: "sas_sales_access.order_logic.get_saw_weld",
-								args: { item_code: doc.item_code, supplier: doc.supplier },
+								args: { item_code: doc.item_code, supplier: frm.doc.sas_supplier },
 							}).then((r) => {
 								doc.weld_item = r.message || "";
 								doc.weld_qty = doc.weld_item ? flt(doc.pieces) : 0;
@@ -127,8 +143,7 @@ async function sas_saw_dialog(frm) {
 					{ fieldname: "length", fieldtype: "Float", label: __("Довжина, м"), in_list_view: 1, reqd: 1, columns: 1 },
 					{
 						fieldname: "weld_item", fieldtype: "Link", options: "Item", label: __("Спайка"), in_list_view: 1, columns: 2,
-						read_only_depends_on: "eval:!doc.supplier",
-						get_query: (doc) => ({ query: "sas_sales_access.order_logic.saw_weld_query", filters: { supplier: (doc || {}).supplier || "" } }),
+						get_query: () => ({ query: "sas_sales_access.order_logic.saw_weld_query", filters: { supplier: frm.doc.sas_supplier || "" } }),
 					},
 					{ fieldname: "weld_qty", fieldtype: "Float", label: __("К-сть спайок"), in_list_view: 1, columns: 1 },
 					{ fieldname: "row_name", fieldtype: "Data", hidden: 1 },
@@ -140,9 +155,9 @@ async function sas_saw_dialog(frm) {
 		],
 		primary_action_label: __("Застосувати до замовлення"),
 		async primary_action(values) {
-			const rows = (values.saws || []).filter((r) => r.item_code && flt(r.pieces) > 0 && flt(r.length) > 0);
+			const rows = (values.saws || []).filter((r) => r.item_code && flt(r.pieces) > 0 && flt(r.length) > 0).map((r) => ({ ...r, supplier: frm.doc.sas_supplier }));
 			if (!rows.length && !existing.length) {
-				frappe.msgprint(__("Додайте хоча б один рядок: постачальник, полотно, штук і довжина."));
+				frappe.msgprint(__("Додайте хоча б один рядок: полотно, штук і довжина."));
 				return;
 			}
 			dialog.hide();
@@ -153,11 +168,11 @@ async function sas_saw_dialog(frm) {
 	dialog.show();
 }
 
-// Кнопка у блоці кнопок таблиці «Товари» — одразу після «Додати рядок» / «Додати кілька». Бачать усі, не залежить від напрямку.
+// Кнопка у блоці кнопок таблиці «Товари» — одразу після «Додати рядок» / «Додати кілька». Бачать усі, але лише в напрямку з типом «пили».
 function sas_saw_button(frm) {
 	const grid = frm.fields_dict.items.grid;
 	grid.clear_custom_buttons();
-	if (frm.doc.docstatus !== 0 || frm.doc.sas_payment_status === "оплачено") return;
+	if (sas_order_locked(frm) || frm.__sas_kind !== "пили") return;
 	grid.add_custom_button(SAS_SAW_BUTTON, () => sas_saw_dialog(frm)).appendTo(grid.grid_buttons);
 }
 
@@ -170,9 +185,12 @@ function sas_toggle_address(frm) {
 
 frappe.ui.form.on("Sales Order", {
 	refresh(frm) {
+		frm.set_query("sas_supplier", () => ({
+			query: "sas_sales_access.order_logic.order_supplier_query", filters: { direction: frm.doc.sas_direction || "" },
+		}));
+		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
 		sas_toggle_address(frm);
-		sas_saw_button(frm);
 		if (!frm.is_new() && frm.doc.sas_fop && !frm.doc.sas_invoice_no) {
 			frm.add_custom_button(__("Виписати рахунок"), () => {
 				frappe.call({
@@ -186,8 +204,13 @@ frappe.ui.form.on("Sales Order", {
 			});
 		}
 	},
-	cost_center(frm) {
+	sas_direction(frm) {
+		if (frm.doc.sas_direction) frm.set_value("cost_center", frm.doc.sas_direction);
+		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
+	},
+	sas_supplier(frm) {
+		sas_apply_pick(frm);
 	},
 	sas_carrier(frm) {
 		sas_toggle_address(frm);
@@ -199,5 +222,13 @@ frappe.ui.form.on("Sales Order", {
 			if (!frm.doc.sas_recipient_name && c.customer_name) frm.set_value("sas_recipient_name", c.customer_name);
 			if (!frm.doc.sas_recipient_phone && c.mobile_no) frm.set_value("sas_recipient_phone", c.mobile_no);
 		});
+	},
+});
+
+// Нові рядки одразу отримують напрямок і постачальника замовлення.
+frappe.ui.form.on("Sales Order Item", {
+	items_add(frm, cdt, cdn) {
+		if (frm.doc.sas_supplier) frappe.model.set_value(cdt, cdn, "supplier", frm.doc.sas_supplier);
+		if (frm.doc.sas_direction) frappe.model.set_value(cdt, cdn, "cost_center", frm.doc.sas_direction);
 	},
 });

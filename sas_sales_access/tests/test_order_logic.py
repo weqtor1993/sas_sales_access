@@ -196,3 +196,61 @@ class TestSawWeldLink(IntegrationTestCase):
 		price.sas_weld_item = "Спайка Wood-Mizer"  # спайка, але ціни в Омікса немає
 		with self.assertRaises(frappe.ValidationError):
 			price.save()
+
+
+class TestDirectionSupplier(IntegrationTestCase):
+	"""R-51: замовлення = один напрямок + один постачальник; позиції мають відповідати."""
+
+	def _doc(self, rows, **kw):
+		base = {"sas_direction": "D1", "sas_supplier": "S1", "cost_center": None, "items": [_dict(r) for r in rows]}
+		base.update(kw)
+		return _order(**base)
+
+	def test_new_order_needs_direction_and_supplier(self):
+		for kw in ({"sas_direction": None}, {"sas_supplier": None}):
+			with self.assertRaises(frappe.ValidationError):
+				ol._check_direction_supplier(self._doc([], **kw), None)
+
+	def test_new_rows_get_order_values(self):
+		doc = self._doc([{"name": "n1", "supplier": None, "cost_center": "Main - okt"}])
+		ol._check_direction_supplier(doc, None)
+		self.assertEqual((doc.cost_center, doc["items"][0].supplier, doc["items"][0].cost_center), ("D1", "S1", "D1"))
+
+	def test_new_row_with_foreign_supplier_rejected(self):
+		with self.assertRaises(frappe.ValidationError) as cm:
+			ol._check_direction_supplier(self._doc([{"name": "n1", "supplier": "S2"}]), None)
+		self.assertIn("постачальнику", str(cm.exception))
+
+	def test_changing_supplier_with_saved_rows_rejected_with_reason(self):
+		row = {"name": "r1", "supplier": "S1", "cost_center": "D1"}
+		before = _dict(sas_direction="D1", sas_supplier="S1", items=[_dict(row)])
+		doc = self._doc([row], sas_supplier="S2")
+		with self.assertRaises(frappe.ValidationError) as cm:
+			ol._check_direction_supplier(doc, before)
+		msg = str(cm.exception)
+		self.assertIn("постачальнику", msg)
+		self.assertNotIn("напрямку", msg)
+
+	def test_changing_direction_and_supplier_reports_both(self):
+		row = {"name": "r1", "supplier": "S1", "cost_center": "D1"}
+		before = _dict(sas_direction="D1", sas_supplier="S1", items=[_dict(row)])
+		doc = self._doc([row], sas_direction="D2", sas_supplier="S2")
+		with self.assertRaises(frappe.ValidationError) as cm:
+			ol._check_direction_supplier(doc, before)
+		self.assertTrue("напрямку" in str(cm.exception) and "постачальнику" in str(cm.exception))
+
+	def test_change_allowed_when_rows_removed(self):
+		row = {"name": "r1", "supplier": "S1", "cost_center": "D1"}
+		before = _dict(sas_direction="D1", sas_supplier="S1", items=[_dict(row)])
+		doc = self._doc([], sas_supplier="S2")
+		ol._check_direction_supplier(doc, before)  # без помилки
+
+	def test_legacy_order_without_supplier_is_not_checked(self):
+		before = _dict(sas_direction=None, sas_supplier=None, items=[])
+		doc = self._doc([{"name": "r1", "supplier": "X"}], sas_supplier=None)
+		ol._check_direction_supplier(doc, before)
+		self.assertEqual(doc.cost_center, "D1")
+
+	def test_supplier_query_manager_sees_only_allowed(self):
+		with patch.object(ol, "_supplier_limits", return_value={"__none__"}):
+			self.assertEqual(ol.order_supplier_query("Supplier", "", "name", 0, 20, {"direction": ""}), [])
