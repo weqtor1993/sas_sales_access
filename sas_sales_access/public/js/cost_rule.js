@@ -1,23 +1,64 @@
 // TZ-07 R-44: правило витрат — довідник змінних (клік вставляє у формулу), «Перевірити формулу»,
 // «Які формули діють» (аналог рядка формул таблиці).
-const SAS_CHEATSHEET = `
-<h5>Як писати формулу</h5>
-<table class="table table-sm table-bordered">
-<thead><tr><th>Що</th><th>Як записати</th><th>Приклад</th></tr></thead><tbody>
-<tr><td>Плюс, мінус</td><td><code>+</code> &nbsp; <code>-</code></td><td><code>ціна_входу + спайка</code></td></tr>
-<tr><td>Помножити, поділити</td><td><code>*</code> &nbsp; <code>/</code></td><td><code>к_сть * ціна_входу * курс_входу</code></td></tr>
-<tr><td>Дужки (порядок дій)</td><td><code>( )</code></td><td><code>(ціна_входу + спайка) * 1.02</code></td></tr>
-<tr><td>Степінь</td><td><code>**</code></td><td><code>довжина ** 2</code></td></tr>
-<tr><td>Відсотки і дроби</td><td>десяткова <b>крапка</b>, без знака %: 1,5 % = <code>0.015</code> (або режим «Відсоток від бази»)</td><td><code>0.015 * сума_клієнта</code></td></tr>
-<tr><td>Більше / менше / дорівнює</td><td><code>&gt;</code> &nbsp; <code>&lt;</code> &nbsp; <code>&gt;=</code> &nbsp; <code>&lt;=</code> &nbsp; <code>==</code> (дорівнює) &nbsp; <code>!=</code> (не дорівнює)</td><td><code>к_сть &gt;= 10</code></td></tr>
-<tr><td>«І», «або», «не»</td><td><code>and</code> &nbsp; <code>or</code> &nbsp; <code>not</code></td><td><code>к_сть &gt; 5 and довжина &gt; 2</code></td></tr>
-<tr><td>Якщо… то… інакше…</td><td><code>значення_1 if умова else значення_2</code></td><td><code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code></td></tr>
-<tr><td>Менше / більше з двох</td><td><code>min(a, b)</code> &nbsp; <code>max(a, b)</code></td><td><code>max(сума_клієнта - витрати_до_цього, 0)</code></td></tr>
-<tr><td>Модуль, округлення</td><td><code>abs(x)</code> &nbsp; <code>round(x, 2)</code></td><td><code>round(ціна_входу * курс_входу, 2)</code></td></tr>
-<tr><td>Умова як множник (1 чи 0)</td><td><code>(умова) * значення</code></td><td><code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code></td></tr>
-</tbody></table>
-<p class="text-muted">Назви змінних — лише з таблиці нижче, точно так, з нижнім підкресленням. Результат — гривні на один рядок замовлення. Ділення на нуль дає 0. Не підходить: текст у лапках для обчислень, а також дужки <code>[ ]</code> і <code>{ }</code>.</p>
-<h5>Змінні (клік вставляє у формулу)</h5>`;
+// Дії, умови й функції для конструктора формули: [назва у списку, що вставити, позиція курсора від кінця вставки]
+const SAS_ACTIONS = [
+	["+  плюс", " + "], ["−  мінус", " - "], ["×  помножити", " * "], ["÷  поділити", " / "],
+	["(  дужка відкрити", "("], [")  дужка закрити", ")"], ["**  степінь", " ** "], [".  десяткова крапка (1,5 % = 0.015)", "."],
+];
+const SAS_CONDITIONS = [
+	["якщо … інакше …   (A if умова else B)", " if  else ", 6], ["> більше", " > "], ["< менше", " < "], [">= не менше", " >= "],
+	["<= не більше", " <= "], ["== дорівнює", " == "], ["!= не дорівнює", " != "], ["and  і", " and "], ["or  або", " or "], ["not  не", "not "],
+];
+const SAS_FUNCTIONS = [
+	["min(a, b)  менше з двох", "min(, )", 5], ["max(a, b)  більше з двох", "max(, )", 5],
+	["abs(x)  без знака", "abs()", 1], ["round(x, 2)  округлити", "round(, 2)", 4],
+];
+
+function sas_insert(frm, text, back) {
+	const $el = frm.fields_dict.formula.$input;
+	const el = $el && $el[0];
+	const cur = frm.doc.formula || "";
+	let pos = el && typeof el.selectionStart === "number" ? el.selectionStart : cur.length;
+	const end = el && typeof el.selectionEnd === "number" ? el.selectionEnd : pos;
+	const next = cur.slice(0, pos) + text + cur.slice(end);
+	frm.set_value("mode", "Формула");
+	frm.set_value("formula", next).then(() => {
+		const caret = pos + text.length - (back || 0);
+		const e = frm.fields_dict.formula.$input && frm.fields_dict.formula.$input[0];
+		if (e) { e.focus(); e.setSelectionRange(caret, caret); }
+	});
+}
+
+function sas_select(id, title, items) {
+	const opts = items.map((it, i) => `<option value="${i}">${frappe.utils.escape_html(typeof it === "string" ? it : it[0])}</option>`).join("");
+	return `<select class="form-control input-sm sas-pick" data-pick="${id}" style="display:inline-block;width:auto;max-width:260px;margin:0 6px 6px 0"><option value="">${title} ▾</option>${opts}</select>`;
+}
+
+function sas_render_toolbar(frm, vars) {
+	const names = Object.keys(vars);
+	const varItems = names.map((k) => [`${k} — ${vars[k]}`]);
+	const html = `<div class="sas-toolbar">
+		${sas_select("var", "Змінна", varItems)}
+		${sas_select("act", "Дія", SAS_ACTIONS)}
+		${sas_select("cond", "Умова", SAS_CONDITIONS)}
+		${sas_select("fn", "Функція", SAS_FUNCTIONS)}
+		<div class="text-muted small">Оберіть зі списку — воно додасться у формулу туди, де стоїть курсор. Результат — гривні на один рядок замовлення.</div>
+	</div>`;
+	const $w = frm.fields_dict.toolbar_html.$wrapper;
+	$w.html(html);
+	$w.off("change.sas").on("change.sas", ".sas-pick", (e) => {
+		const $s = $(e.currentTarget);
+		const idx = $s.val();
+		if (idx === "") return;
+		const kind = $s.data("pick");
+		if (kind === "var") sas_insert(frm, names[idx], 0);
+		else {
+			const list = { act: SAS_ACTIONS, cond: SAS_CONDITIONS, fn: SAS_FUNCTIONS }[kind];
+			sas_insert(frm, list[idx][1], list[idx][2] || 0);
+		}
+		$s.val("");
+	});
+}
 
 function sas_formula_viewer() {
 	const dialog = new frappe.ui.Dialog({
@@ -49,19 +90,12 @@ frappe.ui.form.on("SAS Cost Rule", {
 	refresh(frm) {
 		frappe.call("sas_sales_access.cost_rules.variables_help").then((r) => {
 			const vars = r.message || {};
-			const rows = Object.entries(vars)
-				.map(([k, v]) => `<tr><td><a href="#" class="sas-var" data-var="${k}"><code>${k}</code></a></td><td>${v}</td></tr>`)
-				.join("");
+			sas_render_toolbar(frm, vars);
+			const rows = Object.entries(vars).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("");
 			frm.fields_dict.help_html.$wrapper.html(
-				`${SAS_CHEATSHEET}<table class="table table-sm"><tbody>${rows}</tbody></table>`,
+				`<details><summary>Пояснення змінних і приклади</summary><table class="table table-sm"><tbody>${rows}</tbody></table>
+				<p class="text-muted">Приклади: <code>(метраж if метраж else к_сть) * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>max(сума_клієнта - витрати_до_цього, 0)</code> · <code>(накладний_платіж == 1) * 0.015 * сума_клієнта</code>. Ділення на нуль дає 0.</p></details>`,
 			);
-			frm.fields_dict.help_html.$wrapper.off("click.sas").on("click.sas", ".sas-var", (e) => {
-				e.preventDefault();
-				const name = $(e.currentTarget).data("var");
-				const cur = frm.doc.formula || "";
-				frm.set_value("mode", "Формула");
-				frm.set_value("formula", cur + (cur && !/[\s(]$/.test(cur) ? " " : "") + name);
-			});
 			frm.__sas_vars = vars;
 		});
 		frm.add_custom_button(__("Перевірити формулу"), () => {
