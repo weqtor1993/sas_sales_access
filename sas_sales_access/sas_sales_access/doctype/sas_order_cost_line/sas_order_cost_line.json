@@ -1,0 +1,59 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 10:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "item_code",
+  "component",
+  "amount",
+  "rule",
+  "formula_text"
+ ],
+ "fields": [
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Data",
+   "label": "Позиція",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "component",
+   "fieldtype": "Data",
+   "label": "Складова",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Сума, грн",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "rule",
+   "fieldtype": "Link",
+   "options": "SAS Cost Rule",
+   "label": "Правило",
+   "read_only": 1
+  },
+  {
+   "fieldname": "formula_text",
+   "fieldtype": "Small Text",
+   "label": "Як пораховано",
+   "read_only": 1
+  }
+ ],
+ "modified": "2026-12-22 10:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS Order Cost Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

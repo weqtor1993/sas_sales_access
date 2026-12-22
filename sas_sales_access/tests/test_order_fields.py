@@ -67,7 +67,8 @@ class TestOrderFields(IntegrationTestCase):
 			"sas_profit": of.LVL_COST,
 			"sas_margin": of.LVL_COST,
 			"sas_batch_profit": of.LVL_COST,
-			"sas_transfer_pct": of.LVL_COST,
+			"sas_cost_lines": of.LVL_COST,
+			"sas_salary_percent": of.LVL_DIR_WRITE,
 			"sas_eur_usd": of.LVL_DIR_ACC,
 			"sas_eur_usd_actual": of.LVL_DIR_ONLY,
 			"sas_transfer_pct_actual": of.LVL_DIR_ONLY,
@@ -83,12 +84,18 @@ class TestOrderFields(IntegrationTestCase):
 			self.assertEqual(int(_field("Sales Order", name).permlevel or 0), level, name)
 
 	def test_item_fields_permlevels_and_hidden_standard_profit(self):
-		for name in ("sas_price_supplier", "sas_pack_amount", "sas_extra_cost", "sas_price_in_usd"):
+		for name in ("sas_price_supplier", "sas_price_currency", "sas_extra_cost", "sas_price_in_usd"):
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), of.LVL_COST, name)
-		for name in ("sas_weld_amount", "sas_sharpen_amount", "sas_delivery_amount", "sas_price_client"):
+		for name in ("sas_weld_amount", "sas_delivery_amount", "sas_price_client"):
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), 0, name)
 		for name in of.HIDDEN_STANDARD_ITEM_FIELDS:
 			self.assertEqual(int(_field("Sales Order Item", name).permlevel or 0), of.LVL_COST, name)
+
+	def test_removed_fields_are_gone(self):
+		for name in of.REMOVED_ORDER_FIELDS:
+			self.assertFalse(frappe.db.exists("Custom Field", f"Sales Order-{name}"), name)
+		for name in of.REMOVED_ITEM_FIELDS:
+			self.assertFalse(frappe.db.exists("Custom Field", f"Sales Order Item-{name}"), name)
 
 	def test_supplier_label_is_warehouse(self):
 		self.assertEqual(_field("Sales Order Item", "supplier").label, "Постачальник (склад)")

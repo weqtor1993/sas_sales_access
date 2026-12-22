@@ -122,19 +122,20 @@ ORDER_ROWS = [
 	_sec("sas_money_sec", "Витрати і прибуток", LVL_COST),
 	_f("sas_cost_total", "Витрати, грн", "Currency", LVL_COST, read_only=1),
 	_f("sas_profit", "Прибуток, грн", "Currency", LVL_COST, read_only=1),
-	_f("sas_margin", "Маржа, %", "Percent", LVL_COST, read_only=1),
+	_f("sas_margin", "Маржа, % (від виручки)", "Percent", LVL_COST, read_only=1),
+	_f("sas_cost_fixed", "Витрати зафіксовано (історія, без формул)", "Check", LVL_COST, read_only=1),
+	_f("sas_cost_lines", "З чого складаються витрати", "Table", LVL_COST, options="SAS Order Cost Line", read_only=1),
 
 	_sec("sas_window_sec", "Віконка", LVL_COST),
 	_f("sas_batch_no", "Поставка (номер партії)", "Data", LVL_COST),
 	_f("sas_batch_profit", "Прибуток поставки, грн", "Currency", LVL_COST, read_only=1),
-	_f("sas_transfer_pct", "Комісія за переказ (із запасом), %", "Percent", LVL_COST),
-	_f("sas_transfer_amount", "Комісія за переказ (із запасом), $", "Currency", LVL_COST, read_only=1),
 	_col("sas_window_col"),
 	_f("sas_eur_usd", "Коефіцієнт € → $ (із запасом)", "Float", LVL_DIR_ACC, precision="4"),
 	_f("sas_eur_usd_actual", "Коефіцієнт € → $ (фактичний)", "Float", LVL_DIR_ONLY, precision="4"),
 	_f("sas_transfer_pct_actual", "Комісія за переказ (фактична), %", "Percent", LVL_DIR_ONLY),
 
 	_sec("sas_salary_sec", "ЗП менеджера", LVL_DIR_WRITE),
+	_f("sas_salary_percent", "ЗП, % від прибутку", "Percent", LVL_DIR_WRITE, read_only=1, allow_on_submit=1),
 	_f("sas_salary_paid", "ЗП виплачено", "Check", LVL_DIR_WRITE, allow_on_submit=1),
 	_f("sas_salary_payout", "Виплата ЗП", "Link", LVL_DIR_WRITE, options="SAS Salary Payout", read_only=1, allow_on_submit=1),
 
@@ -154,17 +155,19 @@ ITEM_ROWS = [
 	_col("sas_line_col"),
 	_f("sas_weld", "Зварка", "Check", default="1"),
 	_f("sas_weld_amount", "Ціна зварки", "Currency"),
-	_f("sas_sharpen", "Заточка", "Check"),
-	_f("sas_sharpen_amount", "Ціна заточки", "Currency"),
 	_f("sas_delivery_amount", "Доставка", "Currency"),
 
 	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
 	_f("sas_price_supplier", "Ціна дилера (знімок)", "Float", LVL_COST, precision="4"),
-	_f("sas_pack_amount", "Коробка", "Currency", LVL_COST),
+	_f("sas_price_currency", "Валюта ціни дилера", "Link", LVL_COST, options="Currency"),
 	_f("sas_extra_cost", "Дод. витрати", "Currency", LVL_COST),
 	_col("sas_line_cost_col"),
 	_f("sas_price_in_usd", "Ціна вх $ (віконка, із запасом)", "Float", LVL_COST, precision="4", read_only=1),
 ]
+
+# Поля, яких більше немає (R-44): пакування і заточка — окремі товари; комісія за переказ — правило витрат.
+REMOVED_ORDER_FIELDS = ("sas_transfer_pct", "sas_transfer_amount")
+REMOVED_ITEM_FIELDS = ("sas_pack_amount", "sas_sharpen", "sas_sharpen_amount")
 
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
 HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
@@ -212,6 +215,9 @@ def ensure_order_fields():
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 	order, items = order_fields(), item_fields()
+	for doctype, names in (("Sales Order", REMOVED_ORDER_FIELDS), ("Sales Order Item", REMOVED_ITEM_FIELDS)):
+		for fieldname in names:
+			frappe.db.delete("Custom Field", {"name": f"{doctype}-{fieldname}"})
 	create_custom_fields({"Sales Order": order, "Sales Order Item": items}, ignore_validate=True)
 	_sync_custom_fields("Sales Order", order)
 	_sync_custom_fields("Sales Order Item", items)

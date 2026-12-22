@@ -1,0 +1,180 @@
+{
+ "actions": [],
+ "autoname": "format:COST-{#####}",
+ "creation": "2026-12-22 10:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "component",
+  "enabled",
+  "col1",
+  "valid_from",
+  "priority",
+  "section_scope",
+  "scope_type",
+  "direction",
+  "supplier",
+  "col2",
+  "payment_method",
+  "section_calc",
+  "mode",
+  "pct",
+  "base",
+  "formula",
+  "help_html",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "component",
+   "fieldtype": "Data",
+   "label": "Складова витрат",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Правила з однією назвою складової змагаються: перемагає вужча область (постачальник → напрямок → усі), а в межах області — найпізніше «Діє з». Різні складові додаються одна до одної."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Діє",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "col1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "Діє з",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Можна вказати дату наперед. Замовлення рахуються за правилами на дату замовлення."
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Int",
+   "label": "Порядок розрахунку",
+   "default": "50",
+   "description": "Менше — рахується раніше. У формулі доступні витрати вже пораховані раніше (cost_so_far)."
+  },
+  {
+   "fieldname": "section_scope",
+   "fieldtype": "Section Break",
+   "label": "Кого стосується"
+  },
+  {
+   "fieldname": "scope_type",
+   "fieldtype": "Select",
+   "label": "Область",
+   "options": "Усі\nНапрямок\nПостачальник",
+   "default": "Усі",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "direction",
+   "fieldtype": "Link",
+   "label": "Напрямок",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Напрямок'",
+   "mandatory_depends_on": "eval:doc.scope_type=='Напрямок'"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Постачальник",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "depends_on": "eval:doc.scope_type=='Постачальник'",
+   "mandatory_depends_on": "eval:doc.scope_type=='Постачальник'"
+  },
+  {
+   "fieldname": "col2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "payment_method",
+   "fieldtype": "Link",
+   "label": "Лише при способі оплати",
+   "options": "Mode of Payment",
+   "description": "Порожньо — для будь-якого способу оплати."
+  },
+  {
+   "fieldname": "section_calc",
+   "fieldtype": "Section Break",
+   "label": "Як рахується (сума в гривнях на один рядок замовлення)"
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Спосіб",
+   "options": "Відсоток від бази\nФормула",
+   "default": "Відсоток від бази",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pct",
+   "fieldtype": "Percent",
+   "label": "Відсоток",
+   "precision": "4",
+   "depends_on": "eval:doc.mode=='Відсоток від бази'",
+   "mandatory_depends_on": "eval:doc.mode=='Відсоток від бази'",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "base",
+   "fieldtype": "Select",
+   "label": "Від чого",
+   "options": "Сума клієнта (рядка)\nЗакупівля, грн",
+   "default": "Сума клієнта (рядка)",
+   "depends_on": "eval:doc.mode=='Відсоток від бази'"
+  },
+  {
+   "fieldname": "formula",
+   "fieldtype": "Small Text",
+   "label": "Формула",
+   "depends_on": "eval:doc.mode=='Формула'",
+   "mandatory_depends_on": "eval:doc.mode=='Формула'",
+   "description": "Вираз з назвами змінних (див. нижче), як у таблиці: purchase * 0.02. Допустимо: + - * / ( ), min, max, abs, round, умови «A if умова else B»."
+  },
+  {
+   "fieldname": "help_html",
+   "fieldtype": "HTML",
+   "label": "Змінні"
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Примітка"
+  }
+ ],
+ "modified": "2026-12-22 10:00:00",
+ "module": "SAS Sales Access",
+ "name": "SAS Cost Rule",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1
+  }
+ ],
+ "sort_field": "valid_from",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

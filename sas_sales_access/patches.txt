@@ -16,3 +16,4 @@ sas_sales_access.patches.v0_1.seed_rate_rules
 sas_sales_access.patches.v0_1.seed_coef_rule
 sas_sales_access.patches.v0_1.seed_manager_terms
 sas_sales_access.patches.v0_1.seed_fops
+sas_sales_access.patches.v0_1.seed_cost_rules
