@@ -1,4 +1,6 @@
-"""TZ-07 R-43 (T3.6): нумерація рахунків по ФОПах і правила документів та чеків.
+"""TZ-07 R-43 (T3.6), R-57: нумерація рахунків по ФОПах і правила документів та чеків.
+
+ФОП — це склад (`Warehouse` з ознакою `sas_is_fop`); його реквізити й лічильник рахунків — додаткові поля складу.
 
 Правила — чисті функції без прив'язки до полів `Sales Order`: поля з'являються в T4.2,
 тоді `validate_order_documents` підключається до `validate` замовлення. Правила жорсткі —
@@ -30,6 +32,27 @@ from .dictionaries import (
 RECEIPT_METHODS = (PAY_COD, PAY_CARD_KEY)
 
 
+def warehouse_validate(doc, method=None):
+	"""Склад-ФОП: «Готівка» — без IBAN і без лічильника рахунків; ознака «готівка» має сенс лише для ФОПа."""
+	if doc.get("sas_is_cash"):
+		if not doc.get("sas_is_fop"):
+			doc.sas_is_cash = 0
+		elif doc.get("sas_iban"):
+			frappe.throw(_("Для запису «Готівка» IBAN не вказується"))
+		else:
+			doc.sas_last_invoice_date = None
+			doc.sas_last_invoice_seq = 0
+
+
+def fop_warehouse(code):
+	"""Склад ФОПа за кодом з довідника (КОЕ, КЮІ, РГБ або ГОТІВКА)."""
+	from .dictionaries import FOP_CASH_CODE
+
+	if code == FOP_CASH_CODE:
+		return frappe.db.get_value("Warehouse", {"sas_is_fop": 1, "sas_is_cash": 1})
+	return frappe.db.get_value("Warehouse", {"sas_is_fop": 1, "warehouse_name": code})
+
+
 def next_invoice_number(fop, on_date=None):
 	"""Наступний номер рахунку (= номер видаткової) ФОПа: `РРРРММДД-N`.
 
@@ -39,20 +62,21 @@ def next_invoice_number(fop, on_date=None):
 	"""
 	day = getdate(on_date or nowdate())
 	row = frappe.db.get_value(
-		"SAS FOP", fop, ["is_cash", "enabled", "last_invoice_date", "last_invoice_seq"], as_dict=True, for_update=True
+		"Warehouse", fop, ["sas_is_fop", "sas_is_cash", "disabled", "sas_last_invoice_date", "sas_last_invoice_seq"],
+		as_dict=True, for_update=True,
 	)
-	if not row:
+	if not row or not row.sas_is_fop:
 		frappe.throw(_("ФОП {0} не знайдено").format(fop))
-	if row.is_cash:
+	if row.sas_is_cash:
 		frappe.throw(_("«Готівка» — не ФОП, рахунки для нього не виписуються"))
-	if not row.enabled:
+	if row.disabled:
 		frappe.throw(_("ФОП {0} вимкнено").format(fop))
-	last = getdate(row.last_invoice_date) if row.last_invoice_date else None
+	last = getdate(row.sas_last_invoice_date) if row.sas_last_invoice_date else None
 	if last and day < last:
 		frappe.throw(_("Дата рахунку {0} раніше за останній виданий ({1})").format(day, last))
-	seq = (row.last_invoice_seq or 0) + 1 if last == day else 1
+	seq = (row.sas_last_invoice_seq or 0) + 1 if last == day else 1
 	frappe.db.set_value(
-		"SAS FOP", fop, {"last_invoice_date": day, "last_invoice_seq": seq}, update_modified=False
+		"Warehouse", fop, {"sas_last_invoice_date": day, "sas_last_invoice_seq": seq}, update_modified=False
 	)
 	return f"{day:%Y%m%d}-{seq}"
 
@@ -98,7 +122,10 @@ def validate_order_documents(order, check_invoice=True, check_receipt=True):
 		frappe.throw(_("Покупець ФОП може платити лише способом «ПП» або «ПДВ…»"))
 
 	need = document_requirements(buyer_type, method)
-	is_cash = frappe.db.get_value("SAS FOP", fop, "is_cash")
+	flags = frappe.db.get_value("Warehouse", fop, ["sas_is_fop", "sas_is_cash"], as_dict=True)
+	if not flags or not flags.sas_is_fop:
+		frappe.throw(_("«{0}» не є ФОПом — оберіть ФОП зі списку").format(fop))
+	is_cash = flags.sas_is_cash
 	if need["fop"] == "cash" and not is_cash:
 		frappe.throw(_("Спосіб «{0}» можливий лише з ФОПом «💰 Готівка»").format(method))
 	if need["fop"] == "real" and is_cash:

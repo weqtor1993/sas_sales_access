@@ -60,6 +60,8 @@ doc_events = {
         "on_update": "sas_sales_access.price_access.supplier_on_update",
     },
     "Item Price": {"validate": "sas_sales_access.price_access.item_price_validate"},
+    # TZ-07 R-57: ФОП = склад (IBAN, «готівка», лічильник рахунків)
+    "Warehouse": {"validate": "sas_sales_access.fop.warehouse_validate"},
     # TZ-07 T3.1e: курси менеджера і клієнта фіксуються в рядку замовлення.
     # TZ-07 T4.1а: менеджер замовлення, замок після «оплачено», статус документів (order_access.py).
     "Sales Order": {

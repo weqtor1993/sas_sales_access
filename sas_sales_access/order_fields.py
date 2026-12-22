@@ -96,7 +96,7 @@ PICK_ROWS = [
 	_f("sas_direction", "Напрямок", "Link", options="Cost Center", in_standard_filter=1),
 	_f("sas_supplier", "Постачальник", "Link", options="Supplier", in_standard_filter=1),
 	_col("sas_pick_col"),
-	_f("sas_fop", "Наш ФОП", "Link", options="SAS FOP", reqd=1),
+	_f("sas_fop", "ФОП (склад-джерело)", "Link", options="Warehouse", reqd=1),
 	_f("sas_buyer_type", "Тип покупця", "Select", options=_select(d.BUYER_TYPES)),
 	_col("sas_main_col"),
 	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
@@ -213,6 +213,20 @@ REMOVED_ITEM_FIELDS = (
 
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
 HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
+
+# R-57: ФОП = склад. Реквізити і нумерація рахунків — додаткові поля складу (Warehouse); склад-джерело замовлення і є ФОП.
+WAREHOUSE_FIELDS = [
+	{"fieldname": "sas_fop_sec", "label": "ФОП", "fieldtype": "Section Break", "insert_after": "company"},
+	{"fieldname": "sas_is_fop", "label": "Це ФОП (розрахунковий склад замовлень)", "fieldtype": "Check", "insert_after": "sas_fop_sec", "in_list_view": 1},
+	{"fieldname": "sas_is_cash", "label": "Готівка (не справжній ФОП)", "fieldtype": "Check", "insert_after": "sas_is_fop", "depends_on": "eval:doc.sas_is_fop",
+	 "description": "Запис «💰»: розрахунок готівкою. Без IBAN і без нумерації рахунків."},
+	{"fieldname": "sas_iban", "label": "IBAN", "fieldtype": "Data", "insert_after": "sas_is_cash", "depends_on": "eval:doc.sas_is_fop && !doc.sas_is_cash"},
+	{"fieldname": "sas_fop_col", "fieldtype": "Column Break", "insert_after": "sas_iban", "depends_on": "eval:doc.sas_is_fop && !doc.sas_is_cash"},
+	{"fieldname": "sas_last_invoice_date", "label": "Дата останнього рахунку", "fieldtype": "Date", "insert_after": "sas_fop_col", "read_only": 1,
+	 "depends_on": "eval:doc.sas_is_fop && !doc.sas_is_cash", "description": "Номер рахунку (= видаткової): РРРРММДД-N, N — порядковий номер за день для цього ФОПа."},
+	{"fieldname": "sas_last_invoice_seq", "label": "Останній номер за день", "fieldtype": "Int", "insert_after": "sas_last_invoice_date", "read_only": 1,
+	 "depends_on": "eval:doc.sas_is_fop && !doc.sas_is_cash"},
+]
 
 # Тип розрахунку напрямку (Додаток В.1): від нього залежить вигляд форми замовлення (order_logic.py).
 COST_CENTER_FIELDS = [
@@ -331,8 +345,8 @@ def ensure_form_layout():
 		("base_rounded_total", "hidden", 1, "Check"),
 		("section_break_efew", "hidden", 1, "Check"),
 		# склад-джерело визначає ФОП (R-56), вручну не вибирається
-		("set_warehouse", "read_only", 1, "Check"),
-		("set_warehouse", "label", "Склад (за ФОПом)", "Data"),
+		("set_warehouse", "hidden", 1, "Check"),
+		("reserve_stock", "hidden", 1, "Check"),
 		("section_break_31", "collapsible", 1, "Check"),
 		# вкладка «Адреса та контакт»: лише адреса клієнта, адреса доставки і контактна особа; склад і чужі адреси не потрібні
 		("dispatch_address_name", "hidden", 1, "Check"),
@@ -386,7 +400,8 @@ def ensure_order_fields():
 		for fieldname in names:
 			frappe.db.delete("Custom Field", {"name": f"{doctype}-{fieldname}"})
 	create_custom_fields(
-		{"Sales Order": order, "Sales Order Item": items, "Cost Center": COST_CENTER_FIELDS}, ignore_validate=True
+		{"Sales Order": order, "Sales Order Item": items, "Cost Center": COST_CENTER_FIELDS, "Warehouse": WAREHOUSE_FIELDS},
+		ignore_validate=True
 	)
 	_sync_custom_fields("Sales Order", order)
 	_sync_custom_fields("Sales Order Item", items)
@@ -399,7 +414,7 @@ def ensure_order_fields():
 
 	seed_calc_types()
 	ensure_form_layout()
-	for doctype in ("Sales Order", "Sales Order Item", "Cost Center"):
+	for doctype in ("Sales Order", "Sales Order Item", "Cost Center", "Warehouse"):
 		frappe.clear_cache(doctype=doctype)
 
 
@@ -432,6 +447,18 @@ def ensure_order_permissions():
 	frappe.clear_cache(doctype="Sales Order")
 
 
+def ensure_warehouse_permissions():
+	"""R-57: ФОП = склад; менеджер і бухгалтер мають бачити склади, щоб вибрати ФОП у замовленні (лише читання)."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	for role in (MANAGER_ROLE, ACCOUNTANT_ROLE):
+		add_permission("Warehouse", role, 0)
+		for ptype in PTYPES:
+			update_permission_property("Warehouse", role, 0, ptype, 1 if ptype == "read" else 0)
+	frappe.clear_cache(doctype="Warehouse")
+
+
 def ensure_order_base():
 	ensure_order_fields()
 	ensure_order_permissions()
+	ensure_warehouse_permissions()

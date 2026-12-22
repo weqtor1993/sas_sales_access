@@ -72,13 +72,11 @@ def prepare_order(doc, method=None):
 
 
 def _set_fop_warehouse(doc):
-	"""R-56: склад-джерело замовлення і його рядків — склад ФОПа (товар куплено на ФОПа, продається з його складу).
-	Оплачені замовлення не чіпаємо; ФОП без складу склад не змінює."""
+	"""R-56/R-57: ФОП і є склад-джерело (товар куплено на ФОПа, продається з його складу): склад замовлення і рядків = ФОП.
+	Оплачені замовлення не чіпаємо."""
 	if doc.get("sas_payment_status") == d.PAY_STATUS_PAID or not doc.get("sas_fop"):
 		return
-	warehouse = frappe.db.get_value("SAS FOP", doc.sas_fop, "warehouse")
-	if not warehouse:
-		return
+	warehouse = doc.sas_fop
 	doc.set_warehouse = warehouse
 	for row in doc.get("items") or []:
 		row.warehouse = warehouse

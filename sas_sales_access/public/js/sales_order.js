@@ -217,6 +217,7 @@ frappe.ui.form.on("Sales Order", {
 		frm.set_query("item_code", "items", () => ({
 			query: "sas_sales_access.order_logic.supplier_item_query", filters: { supplier: frm.doc.sas_supplier || "" },
 		}));
+		frm.set_query("sas_fop", () => ({ filters: { sas_is_fop: 1, disabled: 0 } }));
 		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
 		sas_toggle_address(frm);
@@ -259,13 +260,9 @@ frappe.ui.form.on("Sales Order", {
 	sas_payment_method(frm) {
 		sas_schedule_preview(frm);
 	},
-	// R-56: склад-джерело = склад ФОПа (рядки отримують його від ERPNext, сервер підтверджує при збереженні)
+	// R-57: ФОП = склад-джерело (рядки отримують його від ERPNext, сервер підтверджує при збереженні)
 	sas_fop(frm) {
-		if (!frm.doc.sas_fop) return;
-		frappe.db.get_value("SAS FOP", frm.doc.sas_fop, "warehouse").then((r) => {
-			const wh = (r.message || {}).warehouse;
-			if (wh) frm.set_value("set_warehouse", wh);
-		});
+		if (frm.doc.sas_fop) frm.set_value("set_warehouse", frm.doc.sas_fop);
 	},
 });
 
