@@ -172,6 +172,15 @@ REMOVED_ITEM_FIELDS = ("sas_pack_amount", "sas_sharpen", "sas_sharpen_amount")
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
 HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
 
+# Тип розрахунку напрямку (Додаток В.1): від нього залежить вигляд форми замовлення (order_logic.py).
+COST_CENTER_FIELDS = [
+	{
+		"fieldname": "sas_calc_type", "label": "Тип розрахунку замовлень", "fieldtype": "Select",
+		"options": "\nстандартний\nпили\nвіконка", "insert_after": "cost_center_name",
+		"description": "Стандартний — вторинка; пили — довжина, метраж, спайка (первинка); віконка — партія, коефіцієнт € → $.",
+	}
+]
+
 # Властивості, які синхронізуються в уже створені Custom Field (create_custom_fields їх не оновлює).
 SYNC_PROPS = (
 	"label", "fieldtype", "options", "permlevel", "reqd", "default", "read_only", "allow_on_submit",
@@ -218,7 +227,9 @@ def ensure_order_fields():
 	for doctype, names in (("Sales Order", REMOVED_ORDER_FIELDS), ("Sales Order Item", REMOVED_ITEM_FIELDS)):
 		for fieldname in names:
 			frappe.db.delete("Custom Field", {"name": f"{doctype}-{fieldname}"})
-	create_custom_fields({"Sales Order": order, "Sales Order Item": items}, ignore_validate=True)
+	create_custom_fields(
+		{"Sales Order": order, "Sales Order Item": items, "Cost Center": COST_CENTER_FIELDS}, ignore_validate=True
+	)
 	_sync_custom_fields("Sales Order", order)
 	_sync_custom_fields("Sales Order Item", items)
 	# Постачальник у рядку — це і є «склад» з таблиць; менеджер вибирає його постійно.
@@ -226,7 +237,10 @@ def ensure_order_fields():
 	for fieldname in HIDDEN_STANDARD_ITEM_FIELDS:
 		if frappe.get_meta("Sales Order Item").get_field(fieldname):
 			_set_property("Sales Order Item", fieldname, "permlevel", LVL_COST, "Int")
-	for doctype in ("Sales Order", "Sales Order Item"):
+	from .order_logic import seed_calc_types
+
+	seed_calc_types()
+	for doctype in ("Sales Order", "Sales Order Item", "Cost Center"):
 		frappe.clear_cache(doctype=doctype)
 
 

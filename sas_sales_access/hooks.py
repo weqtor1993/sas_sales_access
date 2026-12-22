@@ -22,6 +22,8 @@ doctype_js = {
     "Supplier": "public/js/supplier.js",
     # TZ-07 R-44: підказка змінних і кнопка «Перевірити» на правилі витрат.
     "SAS Cost Rule": "public/js/cost_rule.js",
+    # TZ-07 T4.2: вигляд за напрямком, кнопка «Виписати рахунок», підстановка одержувача.
+    "Sales Order": "public/js/sales_order.js",
 }
 
 # Пункти «Імпорт» у меню «Додати клієнта» списку Клієнти (TZ-02 §2, T08):
@@ -60,9 +62,12 @@ doc_events = {
         "validate": [
             "sas_sales_access.order_access.validate_order",
             "sas_sales_access.rates.fill_order_rates",
+            # TZ-07 T4.2: документи, адреса, аванс → статус, LTV, тип розрахунку напрямку.
+            "sas_sales_access.order_logic.validate_order_logic",
             # TZ-07 T4.2/T4.3 (R-44): витрати, прибуток, маржа, % ЗП за правилами.
             "sas_sales_access.cost_rules.apply_costs",
-        ]
+        ],
+        "on_update": "sas_sales_access.order_logic.update_batch_profit",
     },
     # TZ-07 T3.3: перевірка умов ЗП на картці користувача.
     "User": {"validate": "sas_sales_access.salary.validate_user_terms"},

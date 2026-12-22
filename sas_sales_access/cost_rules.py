@@ -214,7 +214,7 @@ def _price_for(item_code, supplier, on_date):
 	rows = frappe.get_all(
 		"Item Price",
 		filters={"item_code": item_code, "supplier": supplier, "buying": 1},
-		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_weld_in", "sas_weld_in_currency"],
+		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_weld_in", "sas_weld_in_currency", "sas_is_stale"],
 		order_by="valid_from desc, creation desc",
 	)
 	on_date = getdate(on_date)
@@ -238,6 +238,11 @@ def fill_row_defaults(doc, row, on_date):
 	price = _price_for(row.item_code, row.supplier, on_date)
 	if not price:
 		return
+	if price.sas_is_stale:
+		frappe.msgprint(
+			_("Ціна позиції «{0}» у постачальника {1} застаріла — перевірте її").format(row.item_code, row.supplier),
+			indicator="orange", alert=True,
+		)
 	if not row.get("sas_price_supplier"):
 		row.sas_price_supplier = price.price_list_rate
 		row.sas_price_currency = price.currency
@@ -259,12 +264,21 @@ def apply_costs(doc, method=None):
 	for row in doc.get("items") or []:
 		fill_row_defaults(doc, row, on_date)
 		revenue += flt(row.get("amount"))
+		row_cost = 0.0
 		for rule, component, amount, text in row_costs(doc, row, on_date):
 			total_cost += amount
+			row_cost += amount
 			doc.append("sas_cost_lines", {
 				"item_code": row.get("item_code"), "component": component, "amount": amount,
 				"rule": rule, "formula_text": text,
 			})
+		if row.get("amount") and row_cost > flt(row.get("amount")):
+			frappe.msgprint(
+				_("Позиція «{0}»: витрати {1} більші за суму клієнта {2} — збиток").format(
+					row.get("item_code"), round(row_cost, 2), flt(row.get("amount"))
+				),
+				indicator="orange", alert=True,
+			)
 	doc.sas_cost_total = round(total_cost, 2)
 	doc.sas_profit = round(revenue - total_cost, 2)
 	doc.sas_margin = round(doc.sas_profit / revenue * 100, 2) if revenue else 0

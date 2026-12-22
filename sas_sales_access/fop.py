@@ -76,7 +76,7 @@ def document_requirements(buyer_type, method):
 	}
 
 
-def validate_order_documents(order):
+def validate_order_documents(order, check_invoice=True, check_receipt=True):
 	"""Перевіряє ФОП, спосіб оплати, рахунок і чек замовлення; при порушенні — `ValidationError`.
 
 	`order` — dict або Document з полями: buyer_type, fop, method, payment_status, docs_status,
@@ -104,12 +104,12 @@ def validate_order_documents(order):
 	if need["fop"] == "real" and is_cash:
 		frappe.throw(_("Спосіб «{0}» потребує реального ФОПа, а не «💰 Готівка»").format(method))
 
-	if need["invoice"]:
+	if need["invoice"] and check_invoice:
 		if not get("invoice_no"):
 			frappe.throw(_("Для покупця ФОП з оплатою «ПП» обов'язковий номер рахунку (виписати рахунок)"))
 		if get("docs_status") in (None, "", DOCS_NOT_NEEDED):
 			frappe.throw(_("Для покупця ФОП документи не можуть мати статус «{0}»").format(DOCS_NOT_NEEDED))
-	if need["receipt"]:
+	if need["receipt"] and check_receipt:
 		status = get("receipt_status")
 		if status not in (RECEIPT_DEFERRED, RECEIPT_DONE, RECEIPT_FAILED):
 			frappe.throw(_("Для оплати «{0}» чек обов'язковий: статус чека «відкладено», «проведено» або «не проведено»").format(method))
