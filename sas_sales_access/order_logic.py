@@ -59,6 +59,7 @@ def prepare_order(doc, method=None):
 				row.supplier = supplier
 			if direction:
 				row.cost_center = direction
+	_set_fop_warehouse(doc)
 	# дата доставки не використовується, але ERPNext її вимагає
 	date = doc.get("transaction_date") or frappe.utils.nowdate()
 	if not doc.get("delivery_date"):
@@ -68,6 +69,19 @@ def prepare_order(doc, method=None):
 			row.delivery_date = doc.delivery_date
 	rates.fill_order_rates(doc)
 	cost_rules.fill_client_prices(doc)
+
+
+def _set_fop_warehouse(doc):
+	"""R-56: склад-джерело замовлення і його рядків — склад ФОПа (товар куплено на ФОПа, продається з його складу).
+	Оплачені замовлення не чіпаємо; ФОП без складу склад не змінює."""
+	if doc.get("sas_payment_status") == d.PAY_STATUS_PAID or not doc.get("sas_fop"):
+		return
+	warehouse = frappe.db.get_value("SAS FOP", doc.sas_fop, "warehouse")
+	if not warehouse:
+		return
+	doc.set_warehouse = warehouse
+	for row in doc.get("items") or []:
+		row.warehouse = warehouse
 
 
 def validate_order_logic(doc, method=None):

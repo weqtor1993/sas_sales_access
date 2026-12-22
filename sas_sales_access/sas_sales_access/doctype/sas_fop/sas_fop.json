@@ -8,6 +8,7 @@
   "code",
   "title",
   "enabled",
+  "warehouse",
   "column_break_1",
   "is_cash",
   "iban",
@@ -38,6 +39,14 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Активний"
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Склад",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "description": "Склад-джерело замовлень цього ФОПа (R-56): товар купується на ФОПа і продається з його складу. Підставляється в замовлення автоматично."
   },
   {
    "fieldname": "column_break_1",
@@ -81,7 +90,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-21 18:00:00",
+ "modified": "2026-12-22 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "SAS Sales Access",
  "name": "SAS FOP",

@@ -105,7 +105,7 @@ PICK_ROWS = [
 ]
 
 # Блок 2: одразу після підсумків таблиці товарів (кількість, сума): витрати і прибуток, віконка, статуси, оплата, доставка, ЗП.
-FLOW_ANCHOR = "net_total"
+FLOW_ANCHOR = "advance_paid"  # кінець єдиного блоку «Підсумки»
 FLOW_ROWS = [
 	# витрати і прибуток замовлення — четверта колонка блоку «Підсумки» (кількість, суми), деталізація — окремий згорнутий розділ
 	_col("sas_money_col"),
@@ -126,7 +126,6 @@ FLOW_ROWS = [
 
 	# усі статуси — в одному блоці (так звикли в таблицях)
 	_sec("sas_status_sec", "Статуси"),
-	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
 	_f("sas_payment_method", "Спосіб оплати", "Link", options="Mode of Payment"),
 	_f("sas_docs_status", "Статус документів", "Select", options=_select(d.DOCS_STATUSES), allow_on_submit=1),
 	_col("sas_status_col"),
@@ -134,6 +133,7 @@ FLOW_ROWS = [
 	_f("sas_receipt_status", "Статус чека", "Select", LVL_PAY, options=_select(d.RECEIPT_STATUSES), allow_on_submit=1),
 
 	_sec("sas_pay_sec", "Оплата і чек"),
+	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
 	_f("sas_advance", "Аванс", "Currency"),
 	_f("sas_invoice_no", "Номер рахунку (= видаткової)", "Data", read_only=1),
 	_col("sas_pay_col"),
@@ -281,7 +281,19 @@ def ensure_form_layout():
 	if "currency_and_price_list" in base and "ignore_pricing_rule" in base and "net_total" in base:
 		start, end = base.index("currency_and_price_list"), base.index("ignore_pricing_rule")
 		group, rest = base[start : end + 1], base[:start] + base[end + 1 :]
-		at = rest.index("net_total") + 1
+		# єдиний блок «Підсумки»: кількість, суми, підсумок з округленням, оплачене; дубль у валюті компанії (UAH) приховано
+		totals = [
+			"section_break_31", "total_qty", "total_net_weight", "column_break_33", "base_total", "base_net_total", "column_break_33a",
+			"total", "net_total", "column_break_nuxg", "grand_total", "in_words", "disable_rounded_total", "rounding_adjustment",
+			"rounded_total", "advance_paid",
+			"totals_section", "base_totals_section", "base_grand_total", "base_in_words", "column_break_bgfw",
+			"base_rounding_adjustment", "base_rounded_total", "section_break_efew",
+		]
+		if all(name in rest for name in totals):
+			rest = [name for name in rest if name not in totals]
+			pos = rest.index("items") + 1
+			rest = rest[:pos] + totals + rest[pos:]
+		at = rest.index("section_break_efew") + 1 if "section_break_efew" in rest else rest.index("net_total") + 1
 		rest = rest[:at] + group + rest[at:]
 		# один блок «Податки»: вибір шаблону, таблиця податків і суми; зайві розділи приховано (властивості нижче)
 		taxes = [
@@ -291,9 +303,7 @@ def ensure_form_layout():
 		]
 		if all(name in rest for name in taxes):
 			rest = [name for name in rest if name not in taxes]
-			at = next(i for i, name in enumerate(base) if name == "taxes_section")  # місце за базовим порядком
-			anchor = next(name for name in reversed(base[:at]) if name in rest)
-			pos = rest.index(anchor) + 1
+			pos = rest.index("ignore_pricing_rule") + 1  # податки — одразу після «Валюта та прайс-лист»
 			rest = rest[:pos] + taxes + rest[pos:]
 		order = json.dumps(rest)
 		current = frappe.db.get_value(
@@ -309,6 +319,20 @@ def ensure_form_layout():
 		("taxes_section", "collapsible", 1, "Check"),
 		# не використовуємо: субпідряд, дата доставки, правило доставки, Інкотермс; порожні розділи після злиття податків
 		("section_break_31", "label", "Підсумки", "Data"),
+		("base_total", "hidden", 1, "Check"),
+		("base_net_total", "hidden", 1, "Check"),
+		("in_words", "hidden", 1, "Check"),
+		("totals_section", "hidden", 1, "Check"),
+		("base_totals_section", "hidden", 1, "Check"),
+		("base_grand_total", "hidden", 1, "Check"),
+		("base_in_words", "hidden", 1, "Check"),
+		("column_break_bgfw", "hidden", 1, "Check"),
+		("base_rounding_adjustment", "hidden", 1, "Check"),
+		("base_rounded_total", "hidden", 1, "Check"),
+		("section_break_efew", "hidden", 1, "Check"),
+		# склад-джерело визначає ФОП (R-56), вручну не вибирається
+		("set_warehouse", "read_only", 1, "Check"),
+		("set_warehouse", "label", "Склад (за ФОПом)", "Data"),
 		("section_break_31", "collapsible", 1, "Check"),
 		# вкладка «Адреса та контакт»: лише адреса клієнта, адреса доставки і контактна особа; склад і чужі адреси не потрібні
 		("dispatch_address_name", "hidden", 1, "Check"),

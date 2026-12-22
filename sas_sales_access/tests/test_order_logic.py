@@ -293,3 +293,26 @@ class TestRowDefaults(IntegrationTestCase):
 		with patch.object(frappe, "get_roles", return_value=["SAS Accountant"]):
 			out = ol.row_defaults(pair.item_code, pair.supplier)
 		self.assertNotIn("sas_price_supplier", out)
+
+
+class TestFopWarehouse(IntegrationTestCase):
+	"""R-56: склад-джерело замовлення = склад ФОПа."""
+
+	def test_every_fop_has_own_warehouse(self):
+		fops = frappe.get_all("SAS FOP", fields=["name", "warehouse"])
+		self.assertTrue(fops)
+		self.assertTrue(all(f.warehouse for f in fops))
+		self.assertEqual(len({f.warehouse for f in fops}), len(fops))
+
+	def test_order_and_rows_get_fop_warehouse(self):
+		fop = frappe.get_all("SAS FOP", fields=["name", "warehouse"], limit=1)[0]
+		doc = _order(sas_fop=fop.name, items=[_dict(warehouse="X"), _dict(warehouse=None)])
+		ol._set_fop_warehouse(doc)
+		self.assertEqual(doc.set_warehouse, fop.warehouse)
+		self.assertEqual([r.warehouse for r in doc["items"]], [fop.warehouse] * 2)
+
+	def test_paid_order_keeps_its_warehouse(self):
+		fop = frappe.get_all("SAS FOP", fields=["name", "warehouse"], limit=1)[0]
+		doc = _order(sas_fop=fop.name, sas_payment_status=d.PAY_STATUS_PAID, set_warehouse="Old", items=[_dict(warehouse="Old")])
+		ol._set_fop_warehouse(doc)
+		self.assertEqual(doc.set_warehouse, "Old")

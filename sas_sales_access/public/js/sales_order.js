@@ -259,6 +259,14 @@ frappe.ui.form.on("Sales Order", {
 	sas_payment_method(frm) {
 		sas_schedule_preview(frm);
 	},
+	// R-56: склад-джерело = склад ФОПа (рядки отримують його від ERPNext, сервер підтверджує при збереженні)
+	sas_fop(frm) {
+		if (!frm.doc.sas_fop) return;
+		frappe.db.get_value("SAS FOP", frm.doc.sas_fop, "warehouse").then((r) => {
+			const wh = (r.message || {}).warehouse;
+			if (wh) frm.set_value("set_warehouse", wh);
+		});
+	},
 });
 
 // Нові рядки одразу отримують напрямок і постачальника замовлення.

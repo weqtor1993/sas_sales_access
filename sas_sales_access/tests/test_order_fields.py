@@ -57,6 +57,15 @@ class TestOrderFields(IntegrationTestCase):
 		self.assertGreater(names.index("sas_payment_method"), names.index("sas_status_sec"))
 		self.assertLess(names.index("sas_payment_method"), names.index("sas_pay_sec"))
 
+	def test_totals_are_one_block_and_payment_status_before_advance(self):
+		fields = frappe.get_meta("Sales Order").fields
+		visible_sections = [f.label for f in fields if f.fieldtype == "Section Break" and not f.hidden and f.fieldname in ("section_break_31", "totals_section", "base_totals_section")]
+		self.assertEqual(visible_sections, ["Підсумки"])
+		names = [f.fieldname for f in fields]
+		self.assertLess(names.index("sas_payment_status"), names.index("sas_advance"))
+		self.assertGreater(names.index("sas_payment_status"), names.index("sas_pay_sec"))
+		self.assertLess(names.index("sas_cost_total"), names.index("sas_status_sec"))
+
 	def test_taxes_are_one_block(self):
 		names = [f.fieldname for f in frappe.get_meta("Sales Order").fields]
 		self.assertLess(names.index("taxes_section"), names.index("taxes"))
