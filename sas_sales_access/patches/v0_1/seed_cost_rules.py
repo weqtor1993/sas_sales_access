@@ -9,6 +9,7 @@ import frappe
 VALID_FROM = "2020-01-01"
 MAIN = "Витрати замовлення"
 DIRECTION = "Первинка-1"
+DIRECTIONS = ("Первинка-1", "Первинка-2")  # напрямки, для яких формулу вже введено і узгоджено
 P1_FORMULA = (
 	"(метраж if метраж else к_сть) * ціна_входу * курс_входу"
 	" + спайка + доставка + дод_витрати"
@@ -25,7 +26,10 @@ P1_NOTE = (
 
 
 def execute():
-	for direction in frappe.get_all("Cost Center", filters={"cost_center_name": ["like", f"%{DIRECTION}%"]}, pluck="name"):
+	names = []
+	for part in DIRECTIONS:
+		names += frappe.get_all("Cost Center", filters={"cost_center_name": ["like", f"%{part}%"]}, pluck="name")
+	for direction in names:
 		if frappe.db.exists(
 			"SAS Cost Rule", {"component": MAIN, "scope_type": "Напрямок", "direction": direction, "valid_from": VALID_FROM}
 		):

@@ -12,6 +12,7 @@ from sas_sales_access.patches.v0_1 import seed_cost_rules as cr_seed
 
 DATE = "2026-12-22"
 MAIN = cr_seed.MAIN
+P2 = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Первинка-2%"]}, "name")
 P1 = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Первинка-1%"]}, "name")
 
 
@@ -143,6 +144,26 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(self._vat("знімає % від суми клієнта")[MAIN], 1000.0)  # 800 + 200
 		self.assertEqual(self._vat("зараховує % від суми клієнта як прибуток")[MAIN], 800.0)  # витрати = (1 − 20 %) × S
 		self.assertEqual(self._vat("зменшує чистий прибуток на %")[MAIN], 840.0)  # 800 + 20 % × (1000 − 800)
+
+	def test_primary_2_has_same_formula_as_primary_1(self):
+		f = lambda cc: frappe.db.get_value("SAS Cost Rule", {"component": MAIN, "direction": cc}, "formula")
+		self.assertTrue(f(P2))
+		self.assertEqual(f(P2), f(P1))
+
+	def test_primary_2_allteh_own_vat_credits_percent_as_profit(self):
+		# Аллтех приймає ПДВ за свій товар і зараховує 15 % від суми клієнта як прибуток: витрати = 85 % суми (як «пдв: 85 % вартості»)
+		terms = _dict(reserve_pct=0.5, vat_foreign_pct=3, vat_own_pct=15, vat_own_mode="зараховує % від суми клієнта як прибуток")
+		row = _row(supplier="Аллтех", cost_center=P2, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
+		with patch.object(cr, "_terms", return_value=terms):
+			costs = self._costs(row, cost_center=P2, sas_payment_method=d.PAY_VAT)
+		self.assertEqual(costs[MAIN], 850.0)
+
+	def test_primary_2_without_vat_has_normal_costs(self):
+		terms = _dict(reserve_pct=0.5, vat_foreign_pct=3, vat_own_pct=15, vat_own_mode="зараховує % від суми клієнта як прибуток")
+		row = _row(supplier="Аллтех", cost_center=P2, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
+		with patch.object(cr, "_terms", return_value=terms):
+			costs = self._costs(row, cost_center=P2, sas_payment_method=d.PAY_PP)
+		self.assertEqual(costs[MAIN], 655.0)  # 600 + 50 + 0,5 % × 1000
 
 	def test_vat_own_only_with_vat_method(self):
 		self.assertEqual(self._vat("знімає % від суми клієнта", method=d.PAY_PP)[MAIN], 800.0)
