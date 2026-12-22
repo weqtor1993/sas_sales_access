@@ -63,6 +63,8 @@ doc_events = {
     # TZ-07 T3.1e: курси менеджера і клієнта фіксуються в рядку замовлення.
     # TZ-07 T4.1а: менеджер замовлення, замок після «оплачено», статус документів (order_access.py).
     "Sales Order": {
+        # R-53: підстановка постачальника/напрямку в рядки, курси і ціни клієнта — до розрахунку сум ERPNext.
+        "before_validate": "sas_sales_access.order_logic.prepare_order",
         "validate": [
             "sas_sales_access.order_access.validate_order",
             "sas_sales_access.rates.fill_order_rates",

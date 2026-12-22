@@ -87,38 +87,27 @@ def _f(name, label, fieldtype, level=0, **extra):
 
 # --- шапка замовлення --------------------------------------------------------------------------
 
-ORDER_ROWS = [
-	("sas_order_tab", "Замовлення SAS", "Tab Break", {}),
-	_sec("sas_main_sec", "Основне"),
-	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
-	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, in_standard_filter=1),
-	_f("sas_purchase_no", "Номер покупки клієнта (LTV)", "Int", read_only=1),
-	_col("sas_main_col"),
+# Макет вкладки «Деталі» (R-53): один екран за порядком роботи менеджера — клієнт → напрямок/постачальник/ФОП → товари → підсумок →
+# статуси (оплата і доставка в одному блоці) → оплата і чек → доставка → ЗП. Блоки розставлено через `insert_after`, див. LAYOUT_*.
+# Блок 1: після клієнта. `sas_direction` дублюється в стандартне `cost_center` (на ньому тримаються правила витрат).
+PICK_ANCHOR = "amended_from"
+PICK_ROWS = [
+	_sec("sas_pick_sec", "Напрямок, постачальник, ФОП"),
+	_f("sas_direction", "Напрямок", "Link", options="Cost Center", in_standard_filter=1),
+	_f("sas_supplier", "Постачальник", "Link", options="Supplier", in_standard_filter=1),
+	_col("sas_pick_col"),
 	_f("sas_fop", "Наш ФОП", "Link", options="SAS FOP", reqd=1),
 	_f("sas_buyer_type", "Тип покупця", "Select", options=_select(d.BUYER_TYPES)),
 	_f("sas_payment_method", "Спосіб оплати", "Link", options="Mode of Payment"),
+	_col("sas_main_col"),
+	_f("sas_manager", "Менеджер замовлення", "Link", LVL_DIR_WRITE, options="User", in_standard_filter=1),
+	_f("sas_sales_source", "Рекламний канал (рк)", "Select", options=_select(AD_CHANNEL_VALUES), reqd=1, in_standard_filter=1),
+	_f("sas_purchase_no", "Номер покупки клієнта (LTV)", "Int", read_only=1),
+]
 
-	_sec("sas_pay_sec", "Оплата, документи, чек"),
-	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
-	_f("sas_advance", "Аванс", "Currency"),
-	_f("sas_docs_status", "Статус документів", "Select", options=_select(d.DOCS_STATUSES), allow_on_submit=1),
-	_f("sas_invoice_no", "Номер рахунку (= видаткової)", "Data", read_only=1),
-	_col("sas_pay_col"),
-	_f("sas_receipt_status", "Статус чека", "Select", LVL_PAY, options=_select(d.RECEIPT_STATUSES), allow_on_submit=1),
-	_f("sas_receipt_no", "Номер чека", "Data", LVL_PAY, allow_on_submit=1),
-	_f("sas_receipt_url", "Посилання на чек", "Data", LVL_PAY, options="URL", allow_on_submit=1),
-
-	_sec("sas_delivery_sec", "Доставка і одержувач"),
-	_f("sas_delivery_status", "Статус доставки", "Select", options=_select(d.DELIVERY_STATUSES, blank=False), default=d.DELIVERY_STATUSES[0], allow_on_submit=1, in_standard_filter=1),
-	_f("sas_carrier", "Перевізник", "Select", options=_select(d.CARRIERS), allow_on_submit=1),
-	_f("sas_ttn", "ТТН", "Data", allow_on_submit=1),
-	_col("sas_delivery_col"),
-	_f("sas_recipient_name", "ПІБ одержувача", "Data", reqd=1),
-	_f("sas_recipient_phone", "Телефон одержувача", "Data", options="Phone", reqd=1),
-	_f("sas_recipient_city", "Населений пункт", "Data"),
-	_f("sas_recipient_region", "Область", "Data"),
-	_f("sas_recipient_branch", "Відділення", "Data"),
-
+# Блок 2: одразу після підсумків таблиці товарів (кількість, сума): витрати і прибуток, віконка, статуси, оплата, доставка, ЗП.
+FLOW_ANCHOR = "net_total"
+FLOW_ROWS = [
 	_sec("sas_money_sec", "Витрати і прибуток", LVL_COST),
 	_f("sas_cost_total", "Витрати, грн", "Currency", LVL_COST, read_only=1),
 	_f("sas_profit", "Прибуток, грн", "Currency", LVL_COST, read_only=1),
@@ -134,36 +123,87 @@ ORDER_ROWS = [
 	_f("sas_eur_usd_actual", "Коефіцієнт € → $ (фактичний)", "Float", LVL_DIR_ONLY, precision="4"),
 	_f("sas_transfer_pct_actual", "Комісія за переказ (фактична), %", "Percent", LVL_DIR_ONLY),
 
+	# усі статуси — в одному блоці (так звикли в таблицях)
+	_sec("sas_status_sec", "Статуси"),
+	_f("sas_payment_status", "Статус оплати", "Select", LVL_PAY, options=_select(d.PAYMENT_STATUSES, blank=False), default=d.PAY_STATUS_UNPAID, allow_on_submit=1, in_standard_filter=1),
+	_f("sas_docs_status", "Статус документів", "Select", options=_select(d.DOCS_STATUSES), allow_on_submit=1),
+	_col("sas_status_col"),
+	_f("sas_delivery_status", "Статус доставки", "Select", options=_select(d.DELIVERY_STATUSES, blank=False), default=d.DELIVERY_STATUSES[0], allow_on_submit=1, in_standard_filter=1),
+	_f("sas_receipt_status", "Статус чека", "Select", LVL_PAY, options=_select(d.RECEIPT_STATUSES), allow_on_submit=1),
+
+	_sec("sas_pay_sec", "Оплата і чек"),
+	_f("sas_advance", "Аванс", "Currency"),
+	_f("sas_invoice_no", "Номер рахунку (= видаткової)", "Data", read_only=1),
+	_col("sas_pay_col"),
+	_f("sas_receipt_no", "Номер чека", "Data", LVL_PAY, allow_on_submit=1),
+	_f("sas_receipt_url", "Посилання на чек", "Data", LVL_PAY, options="URL", allow_on_submit=1),
+
+	_sec("sas_delivery_sec", "Доставка і одержувач"),
+	_f("sas_carrier", "Перевізник", "Select", options=_select(d.CARRIERS), allow_on_submit=1),
+	_f("sas_ttn", "ТТН", "Data", allow_on_submit=1),
+	_f("sas_recipient_name", "ПІБ одержувача", "Data", reqd=1),
+	_f("sas_recipient_phone", "Телефон одержувача", "Data", options="Phone", reqd=1),
+	_col("sas_delivery_col"),
+	_f("sas_recipient_city", "Населений пункт", "Data"),
+	_f("sas_recipient_region", "Область", "Data"),
+	_f("sas_recipient_branch", "Відділення", "Data"),
+
 	_sec("sas_salary_sec", "ЗП менеджера", LVL_DIR_WRITE),
 	_f("sas_salary_percent", "ЗП, % від прибутку", "Percent", LVL_DIR_WRITE, read_only=1, allow_on_submit=1),
 	_f("sas_salary_paid", "ЗП виплачено", "Check", LVL_DIR_WRITE, allow_on_submit=1),
 	_f("sas_salary_payout", "Виплата ЗП", "Link", LVL_DIR_WRITE, options="SAS Salary Payout", read_only=1, allow_on_submit=1),
+]
 
+# Окрема вкладка «Звірки» (бухгалтер): вкладку бачать лише ті, хто має доступ до рівня 1.
+TAB_ROWS = [
+	("sas_order_tab", "Звірки", "Tab Break", {"permlevel": LVL_DIR_ACC}),
 	_sec("sas_reconcile_sec", "Звірка (бухгалтер)", LVL_DIR_ACC),
 	_f("sas_reconcile_status", "Статус звірки", "Data", LVL_DIR_ACC, allow_on_submit=1),
 	_f("sas_reconcile_period", "Погоджено бухгалтером (період)", "Data", LVL_DIR_ACC, allow_on_submit=1),
 	_f("sas_reconcile_date", "Дата проведення", "Date", LVL_DIR_ACC, allow_on_submit=1),
 ]
+ORDER_ROWS = PICK_ROWS + FLOW_ROWS + TAB_ROWS
 
 # --- рядок замовлення --------------------------------------------------------------------------
 
 ITEM_ROWS = [
 	_sec("sas_line_sec", "Позиція SAS"),
-	_f("sas_price_client", "Ціна клієнта (підказка; за метр для пил)", "Float", precision="4"),
+	_f("sas_price_client", "Ціна клієнта (РРЦ)", "Float", precision="4", in_list_view=1, columns=2),
+	_f("sas_price_client_currency", "Валюта РРЦ", "Link", options="Currency", read_only=1, in_list_view=1, columns=1),
+	_f("sas_rate_auto", "Остання автоціна, грн (службове)", "Currency", hidden=1, no_copy=1, print_hide=1),
 	_col("sas_line_col"),
 	_f("sas_delivery_amount", "Доставка", "Currency"),
 	_f("sas_pair_key", "Ключ пари полотно — спайка", "Data", hidden=1, no_copy=1, print_hide=1),
 
 	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
-	_f("sas_price_supplier", "Ціна дилера (знімок)", "Float", LVL_COST, precision="4"),
-	_f("sas_price_currency", "Валюта ціни дилера", "Link", LVL_COST, options="Currency"),
+	_f("sas_price_supplier", "Ціна входу", "Float", LVL_COST, precision="4", in_list_view=1, columns=2),
+	_f("sas_price_currency", "Валюта входу", "Link", LVL_COST, options="Currency", in_list_view=1, columns=1),
 	_f("sas_extra_cost", "Дод. витрати", "Currency", LVL_COST),
 	_col("sas_line_cost_col"),
 	_f("sas_price_in_usd", "Ціна вх $ (віконка, із запасом)", "Float", LVL_COST, precision="4", read_only=1),
+
+	# підсумок по позиції (рахується при збереженні; лише позиційні витрати, комісії й ПДВ замовлення — у витратах замовлення)
+	_f("sas_row_cost", "Витрати", "Currency", LVL_COST, read_only=1, in_list_view=1, columns=2),
+	_f("sas_row_profit", "Дохід", "Currency", LVL_COST, read_only=1, in_list_view=1, columns=2),
+	_f("sas_row_margin", "Маржа, %", "Percent", LVL_COST, read_only=1, in_list_view=1, columns=1),
 ]
 
+# Колонки таблиці товарів (R-53), зліва направо: позиція, к-сть, одиниця, вхід + валюта, РРЦ + валюта, курси, ціна/вартість для клієнта,
+# витрати, дохід, маржа. Поля стоять у формі поруч з кількістю (`insert_after`), бо порядок колонок = порядок полів.
+GRID_AFTER_UOM = [
+	"sas_price_supplier", "sas_price_currency", "sas_price_client", "sas_price_client_currency", "sas_rate_manager", "sas_rate_client",
+]
+GRID_AFTER_AMOUNT = ["sas_row_cost", "sas_row_profit", "sas_row_margin"]
+# Стандартні поля рядка: (поле) → (у списку, ширина, підпис або None)
+GRID_STANDARD = {
+	"item_code": (1, 3, "Позиція"), "delivery_date": (0, 2, None), "qty": (1, 1, "К-сть"), "uom": (1, 1, "Од. виміру"),
+	"rate": (1, 2, "Ціна для клієнта, грн"), "amount": (1, 2, "Вартість для клієнта, грн"),
+}
+# Поля з install.py (курси): у списку, ширина.
+GRID_RATE_FIELDS = {"sas_rate_manager": (1, 2), "sas_rate_client": (1, 2)}
+
 # Поля, яких більше немає (R-44): пакування і заточка — окремі товари; комісія за переказ — правило витрат.
-REMOVED_ORDER_FIELDS = ("sas_transfer_pct", "sas_transfer_amount")
+REMOVED_ORDER_FIELDS = ("sas_transfer_pct", "sas_transfer_amount", "sas_main_sec")
 REMOVED_ITEM_FIELDS = (
 	"sas_pack_amount", "sas_sharpen", "sas_sharpen_amount",
 	"sas_length_m", "sas_total_m", "sas_weld", "sas_weld_amount",  # R-49: спайка і полотно — окремі рядки
@@ -184,31 +224,28 @@ COST_CENTER_FIELDS = [
 # Властивості, які синхронізуються в уже створені Custom Field (create_custom_fields їх не оновлює).
 SYNC_PROPS = (
 	"label", "fieldtype", "options", "permlevel", "reqd", "default", "read_only", "allow_on_submit",
-	"precision", "in_standard_filter",
+	"precision", "in_standard_filter", "insert_after", "in_list_view", "columns", "hidden",
 )
-
-
-# R-51: напрямок і постачальник замовлення — окремий блок перед «Складом» і таблицею товарів.
-# `sas_direction` дублюється в стандартне `cost_center` (на ньому тримаються правила витрат), див. order_logic.
-PICK_ANCHOR = "ignore_pricing_rule"
-PICK_ROWS = [
-	_sec("sas_pick_sec", "Напрямок і постачальник"),
-	_f("sas_direction", "Напрямок", "Link", options="Cost Center", in_standard_filter=1),
-	_col("sas_pick_col"),
-	_f("sas_supplier", "Постачальник", "Link", options="Supplier", in_standard_filter=1),
-]
 
 
 def order_fields():
 	"""Custom Field для Sales Order (рівень шапки)."""
 	meta = frappe.get_meta("Sales Order")
 	std = [f.fieldname for f in meta.fields if not f.fieldname.startswith("sas_")]
-	return _chain(PICK_ANCHOR, PICK_ROWS) + _chain(std[-1], ORDER_ROWS)
+	return _chain(PICK_ANCHOR, PICK_ROWS) + _chain(FLOW_ANCHOR, FLOW_ROWS) + _chain(std[-1], TAB_ROWS)
 
 
 def item_fields():
-	"""Custom Field для Sales Order Item: після курсів (T3.1e)."""
-	return _chain("sas_rate_date", ITEM_ROWS)
+	"""Custom Field для Sales Order Item: після курсів (T3.1e); колонки таблиці — поруч з кількістю (R-53)."""
+	fields = _chain("sas_rate_date", ITEM_ROWS)
+	by_name = {f["fieldname"]: f for f in fields}
+	for anchor, names in (("uom", GRID_AFTER_UOM), ("amount", GRID_AFTER_AMOUNT)):
+		prev = anchor
+		for name in names:
+			if name in by_name:
+				by_name[name]["insert_after"] = prev
+			prev = name
+	return fields
 
 
 def _sync_custom_fields(doctype, fields):
@@ -231,6 +268,58 @@ def _sync_custom_fields(doctype, fields):
 			frappe.db.set_value("Custom Field", name, diff)
 
 
+def ensure_form_layout():
+	"""R-53: макет форми замовлення — порядок блоків, згорнуті податки, сховане сканування, колонки таблиці товарів."""
+	import json
+
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	# порядок стандартних полів: «Валюта та прайс-лист» — вниз, перед податки (одразу за підсумками таблиці товарів)
+	base = frappe.get_all("DocField", filters={"parent": "Sales Order"}, order_by="idx", pluck="fieldname")
+	if "currency_and_price_list" in base and "ignore_pricing_rule" in base and "net_total" in base:
+		start, end = base.index("currency_and_price_list"), base.index("ignore_pricing_rule")
+		group, rest = base[start : end + 1], base[:start] + base[end + 1 :]
+		at = rest.index("net_total") + 1
+		order = json.dumps(rest[:at] + group + rest[at:])
+		current = frappe.db.get_value(
+			"Property Setter", {"doc_type": "Sales Order", "property": "field_order"}, "value"
+		)
+		if current != order:
+			make_property_setter("Sales Order", None, "field_order", order, "Data", for_doctype=True)
+	frappe.clear_cache(doctype="Sales Order")
+	for fieldname, prop, value, kind in (
+		("scan_barcode", "hidden", 1, "Check"),
+		("last_scanned_warehouse", "hidden", 1, "Check"),
+		("taxes_section", "collapsible", 1, "Check"),
+		("section_break_40", "label", "Податки і збори", "Data"),
+		("section_break_40", "collapsible", 1, "Check"),
+		("section_break_43", "label", "Сума податків", "Data"),
+		("section_break_43", "collapsible", 1, "Check"),
+	):
+		if frappe.get_meta("Sales Order").get_field(fieldname):
+			_set_property("Sales Order", fieldname, prop, value, kind)
+	for fieldname, (in_list, width, label) in GRID_STANDARD.items():
+		if not frappe.get_meta("Sales Order Item").get_field(fieldname):
+			continue
+		_set_property("Sales Order Item", fieldname, "in_list_view", in_list, "Check")
+		_set_property("Sales Order Item", fieldname, "columns", width, "Int")
+		if label:
+			_set_property("Sales Order Item", fieldname, "label", label, "Data")
+	for fieldname, (in_list, width) in GRID_RATE_FIELDS.items():
+		name = f"Sales Order Item-{fieldname}"
+		if frappe.db.exists("Custom Field", name):
+			frappe.db.set_value("Custom Field", name, {"in_list_view": in_list, "columns": width})
+	for anchor, names in (("uom", GRID_AFTER_UOM), ("amount", GRID_AFTER_AMOUNT)):
+		prev = anchor
+		for fieldname in names:
+			name = f"Sales Order Item-{fieldname}"
+			if frappe.db.exists("Custom Field", name):
+				frappe.db.set_value("Custom Field", name, "insert_after", prev)
+			prev = fieldname
+	for doctype in ("Sales Order", "Sales Order Item"):
+		frappe.clear_cache(doctype=doctype)
+
+
 def ensure_order_fields():
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
@@ -251,6 +340,7 @@ def ensure_order_fields():
 	from .order_logic import seed_calc_types
 
 	seed_calc_types()
+	ensure_form_layout()
 	for doctype in ("Sales Order", "Sales Order Item", "Cost Center"):
 		frappe.clear_cache(doctype=doctype)
 

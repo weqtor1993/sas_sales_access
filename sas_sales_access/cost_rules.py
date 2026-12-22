@@ -310,7 +310,7 @@ def _price_for(item_code, supplier, on_date):
 	rows = frappe.get_all(
 		"Item Price",
 		filters={"item_code": item_code, "supplier": supplier, "buying": 1},
-		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_is_stale"],
+		fields=["price_list_rate", "currency", "valid_from", "valid_upto", "sas_rrp", "sas_rrp_currency", "sas_is_stale"],
 		order_by="valid_from desc, creation desc",
 	)
 	on_date = getdate(on_date)
@@ -321,6 +321,35 @@ def _price_for(item_code, supplier, on_date):
 			continue
 		return r
 	return None
+
+
+CLIENT_FX_CURRENCIES = ("EUR", "USD")
+
+
+def fill_client_prices(doc, method=None):
+	"""before_validate: ціна клієнта (РРЦ) і її валюта з прайсу, ціна для клієнта в гривнях = РРЦ × курс клієнта (R-53).
+
+	Ручну ціну (відмінну від останньої автоматичної) не чіпаємо. Рахується до розрахунку сум ERPNext, тож вартість рядка
+	і підсумки замовлення одразу правильні."""
+	on_date = doc.get("transaction_date") or nowdate()
+	for row in doc.get("items") or []:
+		if row.get("item_code") and row.get("supplier"):
+			price = _price_for(row.item_code, row.supplier, on_date)
+			if price:
+				if not row.get("sas_price_client") and price.sas_rrp:
+					row.sas_price_client = price.sas_rrp
+				if not row.get("sas_price_client_currency"):
+					row.sas_price_client_currency = price.sas_rrp_currency or price.currency
+		if not flt(row.get("sas_price_client")):
+			continue
+		currency = row.get("sas_price_client_currency")
+		factor = flt(row.get("sas_rate_client")) if currency in CLIENT_FX_CURRENCIES else 1
+		if not factor:
+			continue
+		auto = round(flt(row.sas_price_client) * factor, 2)
+		if not flt(row.get("rate")) or flt(row.get("rate")) == flt(row.get("sas_rate_auto")):
+			row.rate = auto
+			row.sas_rate_auto = auto
 
 
 def fill_row_defaults(doc, row, on_date):
@@ -358,12 +387,18 @@ def apply_costs(doc, method=None):
 		revenue += flt(row.get("amount"))
 		if row.get("supplier"):
 			suppliers.add(row.get("supplier"))
+		row_sum = 0.0
 		for rule, component, amount, text in row_costs(doc, row, on_date):
 			rows_cost += amount
+			row_sum += amount
 			doc.append("sas_cost_lines", {
 				"item_code": row.get("item_code"), "component": component, "amount": amount,
 				"rule": rule, "formula_text": text,
 			})
+		# підсумок по позиції для таблиці (лише позиційні витрати; комісії і ПДВ — на рівні замовлення)
+		row.sas_row_cost = round(row_sum, 2)
+		row.sas_row_profit = round(flt(row.get("amount")) - row_sum, 2)
+		row.sas_row_margin = round(row.sas_row_profit / flt(row.get("amount")) * 100, 2) if flt(row.get("amount")) else 0
 	if len(suppliers) > 1:
 		frappe.msgprint(
 			_("У замовленні різні постачальники ({0}): замовлення має бути на одного постачальника, умови беруться з {1}").format(

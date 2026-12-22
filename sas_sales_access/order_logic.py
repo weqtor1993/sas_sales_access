@@ -45,6 +45,24 @@ def seed_calc_types():
 				break
 
 
+def prepare_order(doc, method=None):
+	"""before_validate (R-53): напрямок і постачальник замовлення — у нові рядки, потім курси і ціни клієнта (до розрахунку сум ERPNext)."""
+	from . import cost_rules, rates
+
+	supplier, direction = doc.get("sas_supplier"), doc.get("sas_direction")
+	if supplier or direction:
+		known = {r.get("name") for r in (doc.get_doc_before_save().get("items") if doc.get_doc_before_save() else None) or []}
+		for row in doc.get("items") or []:
+			if row.get("name") in known:
+				continue
+			if supplier and not row.get("supplier"):
+				row.supplier = supplier
+			if direction:
+				row.cost_center = direction
+	rates.fill_order_rates(doc)
+	cost_rules.fill_client_prices(doc)
+
+
 def validate_order_logic(doc, method=None):
 	before = doc.get_doc_before_save()
 	_check_direction_supplier(doc, before)

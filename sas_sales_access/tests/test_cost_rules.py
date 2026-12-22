@@ -223,6 +223,32 @@ class TestCostRules(IntegrationTestCase):
 		for component in (POS, COMM, VAT):
 			self.assertTrue(frappe.db.exists("SAS Cost Rule", {"component": component}), component)
 
+	# --- ціна для клієнта (R-53) ---
+
+	def test_client_rate_is_price_times_client_rate_and_manual_is_kept(self):
+		price = _dict(sas_rrp=2, sas_rrp_currency="EUR", currency="EUR")
+		row = _row(amount=0, sas_rate_client=50, qty=3, supplier="S")
+		order = _order([row])
+		with patch.object(cr, "_price_for", return_value=price):
+			cr.fill_client_prices(order)
+			self.assertEqual((row.sas_price_client, row.sas_price_client_currency, row.rate), (2, "EUR", 100.0))
+			row.sas_rate_client = 40  # автоціна оновлюється за новим курсом
+			cr.fill_client_prices(order)
+			self.assertEqual(row.rate, 80.0)
+			row.rate = 123  # ручна ціна не перезаписується
+			cr.fill_client_prices(order)
+			self.assertEqual(row.rate, 123)
+
+	def test_uah_client_price_is_not_multiplied_by_rate(self):
+		row = _row(amount=0, sas_rate_client=50, sas_price_client=70, sas_price_client_currency="UAH")
+		cr.fill_client_prices(_order([row]))
+		self.assertEqual(row.rate, 70.0)
+
+	def test_row_cost_profit_margin(self):
+		row = _row(qty=2, sas_price_supplier=100, amount=1000)
+		cr.apply_costs(_order([row]))
+		self.assertEqual((row.sas_row_cost, row.sas_row_profit, row.sas_row_margin), (200.0, 800.0, 80.0))
+
 	# --- два рівні (R-51) ---
 
 	def test_order_level_rule_counts_once_per_order_not_per_row(self):
