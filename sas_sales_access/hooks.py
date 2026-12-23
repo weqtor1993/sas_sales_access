@@ -2,6 +2,11 @@ from . import __version__
 
 app_name = "sas_sales_access"
 app_title = "SAS Sales Access"
+
+# R-65: застосунок на екрані «Усі застосунки» — веде в розділ меню «Oktools» (install.ensure_workspace).
+add_to_apps_screen = [
+    {"name": app_name, "logo": "/assets/frappe/images/frappe-framework-logo.svg", "title": "Oktools", "route": "/app/oktools", "sequence_id": 2},
+]
 app_publisher = "SAS"
 app_description = "База клієнтів і призначення менеджерів у ERPNext"
 app_version = __version__

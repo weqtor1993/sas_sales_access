@@ -58,6 +58,7 @@ def after_install():
 
 def after_migrate():
     ensure_roles()
+    ensure_workspace()
     ensure_customer_base()
     ensure_customer_overview_order()
     ensure_contact_base()
@@ -162,6 +163,59 @@ def ensure_selling_calls_menu():
         ws.content = json.dumps(blocks, ensure_ascii=False)
 
     ws.save(ignore_permissions=True)
+
+
+# Розділ меню застосунку (R-65): усі довідники, правила і журнали за призначенням. Видимість кожного пункту — за правами ролі на документ.
+WORKSPACE = "Oktools"
+WORKSPACE_GROUPS = [
+    ("Замовлення", [("Sales Order", "Замовлення покупців", "DocType"), ("Customer", "Клієнти", "DocType")]),
+    ("Постачальники і ціни", [
+        ("SAS Supplier Terms", "Умови постачальників (закладений %, ПДВ)", "DocType"), ("Supplier", "Постачальники", "DocType"),
+        ("Item Price", "Ціни постачальників", "DocType"), 
+    ]),
+    ("Курси", [
+        ("SAS Rate Rule", "Правила курсів (надбавки)", "DocType"), ("SAS Daily Rate", "Курси за днями", "DocType"),
+        ("SAS Rate Settings", "Налаштування курсів", "DocType"),
+    ]),
+    ("Витрати і комісії", [
+        ("SAS Cost Rule", "Правила витрат (формули)", "DocType"), ("SAS NovaPay Terms", "Умови NovaPay", "DocType"),
+        ("Mode of Payment", "Способи оплати (чи потрібен чек)", "DocType"),
+    ]),
+    ("ЗП менеджерів", [("SAS Salary Payout", "Виплати ЗП", "DocType")]),
+    ("Обдзвін клієнтів", [
+        ("SAS Call Log Entry", "Журнал дзвінків", "DocType"), ("SAS Call Log Archive", "Архів дзвінків", "DocType"),
+        ("Sphere Of Activity", "Сфери діяльності", "DocType"),
+    ]),
+    ("Синхронізація з таблицями", [
+        ("SAS Sheets Sync Job", "Завдання синхронізації", "DocType"), ("SAS Personal Sync Settings", "Особиста синхронізація", "DocType"),
+        ("SAS Column Settings", "Колонки листів", "DocType"),
+    ]),
+    ("Склади і напрямки", [("Warehouse", "Склади і ФОПи", "DocType"), ("Cost Center", "Напрямки", "DocType")]),
+]
+
+
+def ensure_workspace():
+    """Розділ «Oktools» у меню і на екрані «Усі застосунки»: картки-групи з посиланнями на наші довідники. Ідемпотентно."""
+    if frappe.db.exists("Workspace", WORKSPACE):
+        ws = frappe.get_doc("Workspace", WORKSPACE)
+        ws.links = []
+    else:
+        ws = frappe.new_doc("Workspace")
+        ws.name = ws.title = ws.label = WORKSPACE
+    ws.module, ws.public, ws.is_hidden, ws.icon = "SAS Sales Access", 1, 0, "setting"
+    ws.sequence_id = 0.5
+    blocks = [{"id": "sas-hdr", "type": "header", "data": {"text": "<span class=\"h4\"><b>Oktools</b></span>", "col": 12}}]
+    for i, (group, links) in enumerate(WORKSPACE_GROUPS):
+        rows = [(doc, label, kind) for doc, label, kind in links if kind and frappe.db.exists("DocType", doc)]
+        if not rows:
+            continue
+        ws.append("links", {"label": group, "type": "Card Break", "hidden": 0, "link_count": len(rows)})
+        for doc, label, kind in rows:
+            ws.append("links", {"label": label, "type": "Link", "link_type": kind, "link_to": doc, "hidden": 0})
+        blocks.append({"id": f"sas-grp-{i}", "type": "card", "data": {"card_name": group, "col": 4}})
+    ws.content = json.dumps(blocks, ensure_ascii=False)
+    ws.flags.ignore_permissions = True
+    ws.save() if ws.get("modified") else ws.insert()
 
 
 # Групи клієнтів: ТОВ — юрособа, ФОП — підприємець, ФО — фізична особа.
