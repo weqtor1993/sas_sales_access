@@ -11,9 +11,10 @@ from sas_sales_access import dictionaries as d
 from sas_sales_access.patches.v0_1 import seed_cost_rules as cr_seed
 
 DATE = "2026-12-22"
-POS, COMM, VAT = "Закупівля позиції", "Комісії", "ПДВ"
+POS, COMM, VAT = "Витрати замовлення", "Комісії", "ПДВ"  # POS — єдине правило Первинки-1 (R-61)
 P2 = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Первинка-2%"]}, "name")
 P1 = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Первинка-1%"]}, "name")
+SEC_CC = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Вторинка%"]}, "name")
 
 
 class FakeOrder(_dict):
@@ -158,25 +159,19 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(self._vat("зараховує % від суми клієнта як прибуток"), 800.0)  # витрати = (1 − 20 %) × S
 		self.assertEqual(self._vat("зменшує чистий прибуток на %"), 840.0)  # 800 + 20 % × (1000 − 800)
 
-	def test_primary_2_has_same_formulas_as_primary_1(self):
-		for component in (POS, COMM, VAT):
-			f = lambda cc: frappe.db.get_value("SAS Cost Rule", {"component": component, "direction": cc}, "formula")
-			self.assertTrue(f(P2), component)
-			self.assertEqual(f(P2), f(P1), component)
-
-	def test_primary_2_allteh_own_vat_credits_percent_as_profit(self):
+	def test_allteh_own_vat_credits_percent_as_profit(self):
 		# Аллтех приймає ПДВ за свій товар і зараховує 15 % від суми клієнта як прибуток: витрати = 85 % суми (як «пдв: 85 % вартості»)
 		terms = _dict(reserve_pct=0.5, vat_foreign_pct=3, vat_own_pct=15, vat_own_mode="зараховує % від суми клієнта як прибуток")
-		row = _row(supplier="Аллтех", cost_center=P2, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
+		row = _row(supplier="Аллтех", cost_center=P1, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
 		with patch.object(cr, "_terms", return_value=terms):
-			costs = self._sum(row, cost_center=P2, sas_payment_method=d.PAY_VAT)
+			costs = self._sum(row, cost_center=P1, sas_payment_method=d.PAY_VAT)
 		self.assertEqual(costs, 850.0)
 
-	def test_primary_2_without_vat_has_normal_costs(self):
+	def test_without_vat_has_normal_costs(self):
 		terms = _dict(reserve_pct=0.5, vat_foreign_pct=3, vat_own_pct=15, vat_own_mode="зараховує % від суми клієнта як прибуток")
-		row = _row(supplier="Аллтех", cost_center=P2, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
+		row = _row(supplier="Аллтех", cost_center=P1, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
 		with patch.object(cr, "_terms", return_value=terms):
-			costs = self._sum(row, cost_center=P2, sas_payment_method=d.PAY_PP)
+			costs = self._sum(row, cost_center=P1, sas_payment_method=d.PAY_PP)
 		self.assertEqual(costs, 655.0)  # 600 + 50 + 0,5 % × 1000
 
 	def test_vat_own_only_with_vat_method(self):
@@ -196,7 +191,7 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(order.sas_cost_total, 250.0)  # 200 закупівля + 50 доставка
 		self.assertEqual(order.sas_profit, 750.0)
 		self.assertEqual(order.sas_margin, 75.0)
-		self.assertEqual([l.component for l in order.sas_cost_lines if l.amount], [POS])
+		self.assertEqual([l.component for l in order.sas_cost_lines if l.amount], [POS])  # одне правило — один рядок на позицію
 		self.assertTrue(all(l.rule for l in order.sas_cost_lines))
 
 	def test_fixed_history_is_not_recalculated(self):
@@ -219,9 +214,18 @@ class TestCostRules(IntegrationTestCase):
 			cr.apply_costs(order)
 			self.assertEqual(order.sas_salary_percent, 20)
 
-	def test_seeded_rules_exist(self):
-		for component in (POS, COMM, VAT):
-			self.assertTrue(frappe.db.exists("SAS Cost Rule", {"component": component}), component)
+	def test_only_primary_1_has_one_rule_with_everything(self):
+		rules = frappe.get_all("SAS Cost Rule", fields=["component", "level", "direction", "formula"])
+		self.assertEqual(len(rules), 1)
+		rule = rules[0]
+		self.assertEqual((rule.component, rule.level, rule.direction), (POS, "Позиція", P1))
+		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "новапей_відсоток", "закладений_відсоток", "з_пдв"):
+			self.assertIn(part, rule.formula)
+
+	def test_other_directions_have_no_rules_yet(self):
+		for cc in (P2, SEC_CC):
+			if cc:
+				self.assertEqual(self._sum(_row(cost_center=cc, qty=2, sas_price_supplier=100), cost_center=cc), 0.0)
 
 	# --- ціна для клієнта (R-53) ---
 
@@ -292,6 +296,7 @@ class TestCostRules(IntegrationTestCase):
 		self.assertLess(order.sas_profit, 0)
 
 	def test_describe_formulas_has_both_levels(self):
+		self._rule(level="Замовлення", formula="1")
 		levels = {r["level"] for r in cr.describe_formulas(cost_center=P1)}
 		self.assertEqual(levels, {"Позиція", "Замовлення"})
 
@@ -313,3 +318,48 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(rows[0]["component"], f"Тест {self.tag}")
 		self.assertEqual([r["priority"] for r in rows], sorted(r["priority"] for r in rows))
 
+
+
+class TestPrimary1SingleRule(IntegrationTestCase):
+	"""R-61: одне правило Первинки-1 з усім (закупівля, доставка, NovaPay, закладений %, ПДВ) на позицію."""
+
+	def setUp(self):
+		patcher = patch.object(frappe.db, "commit")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.addCleanup(frappe.db.rollback)
+
+	def _sum(self, row, terms=None, **order_kw):
+		order = _order([row], **order_kw)
+		with patch.object(cr, "_terms", return_value=terms or _dict(reserve_pct=0, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)):
+			return round(sum(a for _r, _c, a, _t in cr.row_costs(order, row, DATE)), 2)
+
+	def test_row_variables_have_commissions_and_vat_functions(self):
+		for name in ("новапей_відсоток", "закладений_відсоток", "пдв_від(база)", "з_пдв(база)"):
+			self.assertIn(name, cr.ROW_VARIABLES)
+		cr.check_formula("з_пдв(к_сть) + пдв_від(1) + новапей_відсоток + закладений_відсоток", "Позиція")
+
+	def test_everything_in_one_rule(self):
+		# 6 м × 10 + доставка 25 + дод. 5 = 90; закладений 0,5 % від 1000 = 5; PP — без NovaPay і ПДВ
+		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5, amount=1000)
+		terms = _dict(reserve_pct=0.5, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
+		self.assertEqual(self._sum(row, terms), 95.0)
+
+	def test_novapay_cash_on_delivery_uses_dated_rate(self):
+		frappe.db.delete("SAS NovaPay Terms")
+		frappe.get_doc({"doctype": "SAS NovaPay Terms", "valid_from": "2020-01-01", "pct": 2}).insert(ignore_permissions=True)
+		row = _row(qty=1, sas_price_supplier=0, amount=1000)
+		self.assertEqual(self._sum(row, sas_payment_method=d.PAY_COD), 20.0)
+		self.assertEqual(self._sum(row), 0.0)
+
+	def test_helper_vat_is_added_on_top_of_all_costs(self):
+		row = _row(qty=1, sas_price_supplier=100, amount=1000)
+		with patch.object(cr, "_helper_pct", return_value=0.07):
+			self.assertEqual(self._sum(row, sas_payment_method=d.PAY_VAT_OMIKS), 170.0)  # 100 + 7 % × 1000
+
+	def test_vat_amount_not_hidden_in_explain(self):
+		row = _row(qty=1, sas_price_supplier=100, amount=1000)
+		order = _order([row])
+		lines = cr.row_costs(order, row, DATE)
+		self.assertEqual(len(lines), 1)
+		self.assertIn("з_пдв", lines[0][3])

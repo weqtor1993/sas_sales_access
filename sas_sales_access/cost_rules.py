@@ -46,6 +46,10 @@ ROW_VARIABLES = {
 	"спосіб_оплати": "спосіб оплати (текст)",
 	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
 	"витрати_до_цього": "витрати рядка, пораховані складовими з меншим порядком",
+	"новапей_відсоток": "% NovaPay з довідника «Умови NovaPay» на дату замовлення (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — умовою на спосіб оплати",
+	"закладений_відсоток": "закладений % постачальника замовлення з його умов (частка: 0,005 = 0,5 %)",
+	"пдв_від(база)": "функція: ПДВ рядка, грн — за способом оплати і умовами постачальника, від суми клієнта рядка. База — витрати рядка без ПДВ. 0, якщо ПДВ не застосовується",
+	"з_пдв(база)": "функція: база плюс ПДВ рядка (те саме, що база + пдв_від(база)), щоб не писати базу двічі",
 }
 # Змінні рівня «Замовлення» (одне обчислення на все замовлення).
 ORDER_VARIABLES = {
@@ -59,7 +63,7 @@ ORDER_VARIABLES = {
 	"витрати_до_цього": "витрати позицій плюс складові рівня «Замовлення» з меншим порядком",
 	"пдв_від(база)": "функція: ПДВ, грн — за способом оплати і умовами постачальника (допомога з чужим товаром; власний ПДВ — знімає %, зараховує % як прибуток, зменшує чистий прибуток). База — витрати без ПДВ, зазвичай `витрати_до_цього`. 0, якщо ПДВ не застосовується",
 }
-FUNCTION_NAMES = ("пдв_від",)
+FUNCTION_NAMES = ("пдв_від", "з_пдв")
 
 SAFE_FUNCS = {"min": min, "max": max, "abs": abs, "round": round}
 
@@ -69,15 +73,15 @@ def variables_for(level):
 
 
 def _var_names(level):
-	return [k for k in variables_for(level) if "(" not in k] + (list(FUNCTION_NAMES) if level == LEVEL_ORDER else [])
+	return [k for k in variables_for(level) if "(" not in k] + list(FUNCTION_NAMES)
 
 
 def sample_vars(level=LEVEL_ROW):
 	"""Умовні значення всіх змінних: для перевірки формули при збереженні правила і кнопки «Перевірити»."""
 	values = {name: 1.0 for name in variables_for(level) if "(" not in name}
 	values.update(спосіб_оплати="", накладний_платіж=0)
-	if level == LEVEL_ORDER:
-		values["пдв_від"] = lambda base=0: flt(base)
+	values["пдв_від"] = lambda base=0: flt(base)
+	values["з_пдв"] = lambda base=0: flt(base)
 	return values
 
 
@@ -201,6 +205,28 @@ def _helper_pct(method, on_date):
 	return flt(terms.vat_foreign_pct) / 100 if terms else 0.0
 
 
+def _vat_params(doc, on_date):
+	"""Параметри ПДВ замовлення: (режим власного ПДВ, його %, % допомоги з чужим товаром) за умовами постачальника замовлення."""
+	method = doc.get("sas_payment_method") or ""
+	terms = _terms(order_supplier(doc), on_date)
+	helper = _helper_pct(method, on_date)
+	own_mode = VAT_OWN_MODES.get((terms or {}).get("vat_own_mode") or "", 0) if method == d.PAY_VAT else 0
+	own_pct = flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0
+	return own_mode, own_pct, helper
+
+
+def _vat_functions(vat, revenue):
+	return {
+		"пдв_від": lambda base=0: round(_vat_amount(vat, revenue, flt(base)), 2),
+		"з_пдв": lambda base=0: round(flt(base) + _vat_amount(vat, revenue, flt(base)), 2),
+	}
+
+
+def _reserve_pct(doc, on_date):
+	terms = _terms(order_supplier(doc), on_date)
+	return flt((terms or {}).get("reserve_pct")) / 100
+
+
 def row_variables(doc, row, on_date):
 	"""Змінні для формул рівня «Позиція»."""
 	from . import rates
@@ -230,6 +256,9 @@ def row_variables(doc, row, on_date):
 		"спосіб_оплати": method,
 		"накладний_платіж": 1 if method == d.PAY_COD else 0,
 		"витрати_до_цього": 0.0,
+		"новапей_відсоток": novapay_pct(on_date) / 100,
+		"закладений_відсоток": _reserve_pct(doc, on_date),
+		**_vat_functions(_vat_params(doc, on_date), flt(row.get("amount"))),
 	}
 
 
@@ -241,12 +270,8 @@ def order_supplier(doc):
 def order_variables(doc, on_date, revenue, rows_cost):
 	"""Змінні для формул рівня «Замовлення» (і параметри ПДВ)."""
 	method = doc.get("sas_payment_method") or ""
-	terms = _terms(order_supplier(doc), on_date)
-	reserve = flt((terms or {}).get("reserve_pct")) / 100
-	helper = _helper_pct(method, on_date)
-	own_mode = VAT_OWN_MODES.get((terms or {}).get("vat_own_mode") or "", 0) if method == d.PAY_VAT else 0
-	own_pct = flt((terms or {}).get("vat_own_pct")) / 100 if own_mode else 0.0
-	vat = (own_mode, own_pct, helper)
+	reserve = _reserve_pct(doc, on_date)
+	vat = _vat_params(doc, on_date)
 	return {
 		"сума_замовлення": revenue,
 		"к_сть_позицій": len(doc.get("items") or []),
@@ -256,7 +281,7 @@ def order_variables(doc, on_date, revenue, rows_cost):
 		"спосіб_оплати": method,
 		"накладний_платіж": 1 if method == d.PAY_COD else 0,
 		"витрати_до_цього": rows_cost,
-		"пдв_від": lambda base=0: round(_vat_amount(vat, revenue, flt(base)), 2),
+		**_vat_functions(vat, revenue),
 	}
 
 
