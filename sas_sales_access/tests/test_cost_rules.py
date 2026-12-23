@@ -373,11 +373,11 @@ class TestSecondaryAndKonigRules(IntegrationTestCase):
 		if not self.konig:
 			self.skipTest("постачальника Кьоніг немає на стенді")
 		got = _by_component(self._konig_costs())
-		# (к_сть × ціна € × коеф + комісія 6 %) × курс $ + дод. витрати + доставка
-		expected = (2 * 10 * 1.2 + 0.06 * 2 * 10 * 1.2) * 44 + 50 + 100
+		# (к_сть × ціна € × коеф + комісія 4 %) × курс $ + дод. витрати + доставка
+		expected = (2 * 10 * 1.2 + 0.04 * 2 * 10 * 1.2) * 44 + 50 + 100
 		self.assertAlmostEqual(got[POS] + got["Комісія за переказ"] + got[VAT], round(expected, 2), places=2)
 		self.assertEqual(got[POS], 1206.0)
-		self.assertEqual(got["Комісія за переказ"], 63.36)
+		self.assertEqual(got["Комісія за переказ"], 42.24)
 
 	def test_konig_rule_does_not_depend_on_direction(self):
 		if not self.konig:
