@@ -169,3 +169,57 @@ def _write_review(spreadsheet, review):
 	ws.update(values=[titles] + review, range_name="A1", value_input_option="RAW")
 	ws.freeze(rows=1)
 	ws.format("1:1", {"textFormat": {"bold": True}})
+
+
+def apply_review_candidates(sheet_id, status_contains="лише за телефоном", placeholder="ЗАПОВНИТИ", dry_run=True):
+	"""Вписує в «адреса доставки» кандидатів із листа `id_збіги`, які власник переглянув і підтвердив (T5.2).
+
+	Беруться рядки, де «Статус» містить `status_contains`, «ID кандидата» один і не порожній, «Записано» = ні.
+	Запис — лише якщо в «адреса доставки» клітинка досі дорівнює `placeholder` (не формула, не змінена власником) і ПІБ
+	у рядку збігається з `id_збіги`. У `id_збіги` ставиться «Записано = так». Решта лишається як є."""
+	import gspread as gs
+	from gspread.utils import rowcol_to_a1
+
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	address = spreadsheet.worksheet(ADDRESS_SHEET)
+	values = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	formulas = address.get_all_values(value_render_option="FORMULA")
+	header = [str(h).strip().lower() for h in values[0]]
+	i_id, i_name = header.index("id клієнта"), header.index("піб клієнта")
+	review = spreadsheet.worksheet(REVIEW_SHEET)
+	rows = review.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	customers, _, _ = erp_indexes()
+
+	report, writes, marks, skipped = Counter(), [], [], []
+	for k, r in enumerate(rows[1:], start=2):
+		if len(r) < 7 or status_contains not in str(r[3]) or str(r[6]).strip() != "ні":
+			continue
+		report["candidates"] += 1
+		n, name, candidate = int(r[0]), r[1], cell_id(r[4])
+		if not candidate or candidate not in customers:
+			skipped.append((n, name, "кандидата немає в ERP"))
+			continue
+		cur = cell_id(values[n - 1][i_id]) if len(values) >= n and len(values[n - 1]) > i_id else ""
+		formula = formulas[n - 1][i_id] if len(formulas) >= n and len(formulas[n - 1]) > i_id else ""
+		if str(formula).startswith("=") or cur.upper() != placeholder.upper() or norm(values[n - 1][i_name]) != norm(name):
+			skipped.append((n, name, f"у таблиці вже інше значення ({cur[:20]}) або рядок змінено"))
+			continue
+		writes.append({"range": rowcol_to_a1(n, i_id + 1), "values": [[int(candidate) if candidate.isdigit() else candidate]]})
+		marks.append({"range": rowcol_to_a1(k, 7), "values": [["так"]]})
+		report["to_write"] += 1
+	report["skipped"] = len(skipped)
+	report["dry_run"] = dry_run
+	if not dry_run:
+		if writes:
+			address.batch_update(writes, value_input_option="RAW")
+			review.batch_update(marks, value_input_option="RAW")
+	print(dict(report))
+	for s in skipped:
+		print("пропущено:", s)
+	if dry_run:
+		print("DRY RUN: таблицю не змінено.")
+	return dict(report)
