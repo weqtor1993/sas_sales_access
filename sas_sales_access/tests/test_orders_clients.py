@@ -35,3 +35,43 @@ class TestClassify(IntegrationTestCase):
 
 	def test_cell_id_has_no_decimal_tail(self):
 		self.assertEqual(oc.cell_id(3162.0), "3162")
+
+
+class TestFuzzy(IntegrationTestCase):
+	def setUp(self):
+		self.customers = {"1": "Михаил Михайленко", "2": "Абрамов Олег", "3": "ТОВ КРУГ ЕКСПЕДІШН ТРАКС", "4": "Лід"}
+		self.aliases = {k: [(oc.name_tokens(v), v)] for k, v in self.customers.items()}
+		self.prefix = {}
+		for cid, items in self.aliases.items():
+			for tokens, _ in items:
+				for t in tokens:
+					self.prefix.setdefault(oc._prefix(t), set()).add(cid)
+
+	def find(self, name, phone="", by_phone=None, tail=None):
+		return oc.fuzzy_candidates([(1.0, name)], phone, self.aliases, self.prefix, by_phone or {}, tail or {})
+
+	def test_tokens_drop_legal_forms_and_unify_letters(self):
+		self.assertEqual(oc.name_tokens("ТОВ «Круг»"), ["круг"])
+		self.assertEqual(oc.name_tokens("Ковалёв"), oc.name_tokens("Ковалев"))
+
+	def test_word_order_and_spelling_variants(self):
+		self.assertEqual(self.find("Михайленко Михайло")[0][0], "1")
+		self.assertEqual(self.find("Абрамоч Олег")[0][0], "2")
+
+	def test_unrelated_name_gives_nothing(self):
+		self.assertEqual(self.find("Зубрицький Геннадій"), [])
+
+	def test_phone_adds_confidence_and_tail_is_weaker(self):
+		c = self.find("Михайленко Михайло", "0501112233", {"501112233": {"1"}})
+		self.assertGreater(c[0][1], 0.9)
+		self.assertIn("телефон збігається", c[0][2])
+		t = self.find("Хтось", "0501112233", {}, {"1112233": {"4"}})
+		self.assertEqual(t[0][0], "4")
+		self.assertLess(t[0][1], 0.7)
+
+	def test_same_first_name_and_patronymic_but_other_surname_is_rejected(self):
+		self.customers["5"] = "Боднарук Тарас Васильович"
+		self.aliases["5"] = [(oc.name_tokens(self.customers["5"]), self.customers["5"])]
+		for t in self.aliases["5"][0][0]:
+			self.prefix.setdefault(oc._prefix(t), set()).add("5")
+		self.assertEqual(self.find("Морозов Тарас Васильович"), [])

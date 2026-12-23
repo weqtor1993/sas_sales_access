@@ -223,3 +223,150 @@ def apply_review_candidates(sheet_id, status_contains="лише за телеф�
 	if dry_run:
 		print("DRY RUN: таблицю не змінено.")
 	return dict(report)
+
+
+# --- Нечіткий пошук для клієнтів, яких не вдалося зіставити точно (T5.2) -----------------------------------------------
+
+STOP_WORDS = {"тов", "фоп", "пп", "тзов", "пат", "ат", "приватне", "підприємство", "компанія", "ооо", "ип", "чп", "фг", "сфг", "гк"}
+_CANON = str.maketrans({"ё": "е", "ы": "и", "і": "и", "ї": "и", "є": "е", "э": "е", "й": "и", "ъ": None, "ь": None, "'": None, "’": None, "ʼ": None})
+REVIEW_TITLES_V2 = [
+	"Рядок у «адреса доставки»", "ПІБ клієнта", "ПІБ отримувача", "Телефон", "Місто / село", "Замовлень у «Замовлення»",
+	"Кандидат 1", "Чому 1", "Кандидат 2", "Чому 2", "Кандидат 3", "Чому 3", "Оцінка", "ID (впишіть сюди ваше рішення)",
+]
+
+
+def name_tokens(text):
+	"""Нормалізовані токени ПІБ/назви для нечіткого порівняння (без форм власності й ініціалів)."""
+	words = norm(text).split()
+	return [w.translate(_CANON) for w in words if w not in STOP_WORDS and len(w) > 1]
+
+
+def _prefix(token):
+	return token[:5]
+
+
+def build_fuzzy_index(customers):
+	"""Індекс для нечіткого пошуку: імена клієнтів і контактних осіб → токени; префікс токена → клієнти."""
+	aliases = defaultdict(list)  # id → [(токени, показане ім'я)]
+	for cid, name in customers.items():
+		if name_tokens(name):
+			aliases[cid].append((name_tokens(name), name))
+	for cid, first, last in frappe.db.sql(
+		"select dl.link_name, c.first_name, c.last_name from tabContact c "
+		"join `tabDynamic Link` dl on dl.parent = c.name and dl.link_doctype = 'Customer'"
+	):
+		person = f"{first or ''} {last or ''}".strip()
+		if person and cid in customers and len(name_tokens(person)) >= 1:
+			aliases[cid].append((name_tokens(person), f"контакт: {person}"))
+	prefix = defaultdict(set)
+	for cid, items in aliases.items():
+		for tokens, _ in items:
+			for t in tokens:
+				prefix[_prefix(t)].add(cid)
+	return aliases, prefix
+
+
+def fuzzy_candidates(query_names, phone, aliases, prefix, by_phone, by_phone_tail, limit=3):
+	"""→ [(id, оцінка 0..1, причина)] найкращі кандидати за ПІБ/назвою (нечітко) і телефоном."""
+	from difflib import SequenceMatcher
+
+	scores = {}
+	phone_full = by_phone.get(phone_key(phone), set()) if phone_key(phone) else set()
+	tail = re.sub(r"\D", "", str(phone or ""))[-7:]
+	phone_tail = by_phone_tail.get(tail, set()) if len(tail) == 7 else set()
+	for weight, query in query_names:
+		q = name_tokens(query)
+		if not q:
+			continue
+		candidates = set()
+		for t in q:
+			candidates |= prefix.get(_prefix(t), set())
+		for cid in candidates:
+			for tokens, shown in aliases[cid]:
+				best = [max(SequenceMatcher(None, t, a).ratio() for a in tokens) for t in q]
+				score = sum(best) / len(q) * (0.9 if len(tokens) > len(q) + 1 else 1.0) * weight
+				if len(q) > 1 and best[0] < 0.75:
+					score *= 0.6  # прізвище (перше слово) не схоже: збіг лише за ім'ям/по батькові — хибний
+				if score >= 0.7 and score > scores.get(cid, (0, ""))[0]:
+					scores[cid] = (score, f"ПІБ схожий на «{shown}» ({score:.0%})")
+	for cid in phone_full:
+		old = scores.get(cid, (0, ""))
+		scores[cid] = (min(1.0, old[0] + 0.35) if old[0] else 0.8, ((old[1] + "; ") if old[1] else "") + "телефон збігається")
+	for cid in phone_tail - phone_full:
+		old = scores.get(cid, (0, ""))
+		scores[cid] = (min(1.0, old[0] + 0.15) if old[0] else 0.5, ((old[1] + "; ") if old[1] else "") + "збігаються останні 7 цифр телефону")
+	ranked = sorted(scores.items(), key=lambda kv: -kv[1][0])[:limit]
+	return [(cid, round(s, 2), why) for cid, (s, why) in ranked]
+
+
+def review_remaining(sheet_id, placeholder="ЗАПОВНИТИ", dry_run=True):
+	"""Для клієнтів «адреса доставки» зі значенням `placeholder` шукає кандидатів нечітко і **замінює** лист `id_збіги`
+	(лише якщо це наш лист: заголовок збігається з попереднім або новим складом). ID у «адреса доставки» не пише:
+	власник вписує рішення в колонку «ID (впишіть сюди ваше рішення)»."""
+	import gspread as gs
+
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	values = spreadsheet.worksheet(ADDRESS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+	header = [str(h).strip().lower() for h in values[0]]
+	col = {k: header.index(k) for k in ("id клієнта", "піб клієнта", "телефон", "місто / село", "піб отримувача") if k in header}
+	customers, by_name, by_phone = erp_indexes()
+	by_phone_tail = defaultdict(set)
+	for key, ids in by_phone.items():
+		by_phone_tail[key[-7:]] |= ids
+	aliases, prefix = build_fuzzy_index(customers)
+
+	orders = spreadsheet.worksheet(ORDERS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+	oh = [str(h).strip().lower() for h in orders[0]]
+	order_count = Counter(norm(r[oh.index("піб")]) for r in orders[1:] if len(r) > oh.index("піб") and isinstance(r[0], (int, float)))
+
+	def get(row, key):
+		return str(row[col[key]]).strip() if key in col and len(row) > col[key] else ""
+
+	rows = []
+	for n, row in enumerate(values[1:], start=2):
+		if not get(row, "піб клієнта") or cell_id(row[col["id клієнта"]]).upper() != placeholder.upper():
+			continue
+		cands = fuzzy_candidates([(1.0, get(row, "піб клієнта")), (0.9, get(row, "піб отримувача"))], get(row, "телефон"), aliases, prefix, by_phone, by_phone_tail)
+		cells = []
+		for cid, score, why in cands:
+			cells += [f"{cid} — {customers[cid]}", f"{why} [{score:.0%}]"]
+		cells += [""] * (6 - len(cells))
+		top = cands[0][1] if cands else 0
+		grade = "імовірно той самий" if top >= 0.9 else ("можливо" if top >= 0.7 else ("слабкий збіг" if cands else "не знайдено"))
+		rows.append([n, get(row, "піб клієнта"), get(row, "піб отримувача"), get(row, "телефон"), get(row, "місто / село"),
+			order_count.get(norm(get(row, "піб клієнта")), 0)] + cells + [grade, ""])
+	rows.sort(key=lambda r: -r[5])  # спочатку клієнти з найбільшою кількістю замовлень
+	stat = Counter(r[12] for r in rows)
+	report = {"clients": len(rows), "orders_covered": sum(r[5] for r in rows), **dict(stat), "dry_run": dry_run}
+	if not dry_run:
+		_replace_review(spreadsheet, rows)
+	print(report)
+	for r in rows[:10]:
+		print(r[:2], r[5], r[6:8], r[12])
+	if dry_run:
+		print("DRY RUN: таблицю не змінено.")
+	return report
+
+
+def _replace_review(spreadsheet, rows):
+	"""Очищає і заповнює лист `id_збіги`; чужий лист (інший заголовок) не чіпає."""
+	import gspread as gs
+
+	old_titles = ["Рядок у «адреса доставки»", "ПІБ клієнта", "Поточний ID", "Статус", "ID кандидата", "Кандидати в ERP", "Записано"]
+	try:
+		ws = spreadsheet.worksheet(REVIEW_SHEET)
+		head = [str(h).strip() for h in ws.row_values(1)]
+		if head[: len(old_titles)] != old_titles and head[: len(REVIEW_TITLES_V2)] != REVIEW_TITLES_V2:
+			raise frappe.ValidationError(f"Лист «{REVIEW_SHEET}» має чужий заголовок {head[:5]} — не очищаю.")
+		ws.clear()
+	except gs.exceptions.WorksheetNotFound:
+		ws = spreadsheet.add_worksheet(title=REVIEW_SHEET, rows=len(rows) + 10, cols=len(REVIEW_TITLES_V2))
+	if ws.col_count < len(REVIEW_TITLES_V2):
+		ws.resize(cols=len(REVIEW_TITLES_V2))
+	ws.update(values=[REVIEW_TITLES_V2] + rows, range_name="A1", value_input_option="RAW")
+	ws.freeze(rows=1)
+	ws.format("1:1", {"textFormat": {"bold": True}})
