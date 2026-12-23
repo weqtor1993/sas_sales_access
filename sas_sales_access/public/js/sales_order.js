@@ -276,7 +276,6 @@ frappe.ui.form.on("Sales Order Item", {
 	sas_price_currency(frm) { sas_schedule_preview(frm); },
 	sas_rate_manager(frm) { sas_schedule_preview(frm); },
 	sas_delivery_amount(frm) { sas_schedule_preview(frm); },
-	sas_extra_cost(frm) { sas_schedule_preview(frm); },
 	items_remove(frm) { sas_schedule_preview(frm); },
 	// R-53: вибрана позиція одразу отримує ціни, валюти і курси (сервер при збереженні рахує те саме).
 	// ERPNext після вибору позиції ще кілька разів перераховує рядок (ціна з прайс-листа = 0, одиниці виміру, склад),

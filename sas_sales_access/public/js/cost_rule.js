@@ -102,7 +102,7 @@ function sas_load_help(frm) {
 		const rows = Object.entries(vars).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("");
 		const examples = frm.doc.level === "Замовлення"
 			? "<code>max(5, 0.015 * сума_замовлення)</code> · <code>0.02 * витрати_позицій</code> · <code>пдв_від(витрати_до_цього)</code> · <code>0.015 * сума_замовлення if спосіб_оплати == \"накладний платіж\" else 0</code>"
-			: "<code>к_сть * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>к_сть * ціна_входу * курс_входу + доставка + дод_витрати + комісія_новапей + комісія_постачальника + витрати_на_пдв</code>";
+			: "<code>к_сть * ціна_входу * курс_входу</code> · <code>0.2 * сума_клієнта if к_сть &gt;= 10 else 0</code> · <code>к_сть * ціна_входу * курс_входу + доставка + комісія_новапей + комісія_постачальника + витрати_на_пдв</code>";
 		frm.fields_dict.help_html.$wrapper.html(
 			`<details><summary>Пояснення змінних і приклади</summary><table class="table table-sm"><tbody>${rows}</tbody></table>
 			<p class="text-muted">Приклади: ${examples}. Ділення на нуль дає 0.</p></details>`,

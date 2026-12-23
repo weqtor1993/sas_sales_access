@@ -41,7 +41,6 @@ ROW_VARIABLES = {
 	"курс_usd": "курс менеджера USD (потрібен у віконці)",
 	"коеф_євро_долар": "коефіцієнт € → $ із запасом (лише віконка, інакше 0)",
 	"доставка": "доставка з рядка, грн",
-	"дод_витрати": "додаткові витрати з рядка, грн",
 	"спосіб_оплати": "спосіб оплати (текст)",
 	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
 	"комісія_новапей": "комісія NovaPay рядка, грн: % з довідника «Умови NovaPay» на дату замовлення від суми клієнта; 0, якщо спосіб оплати не «накладний платіж»",
@@ -236,15 +235,15 @@ def row_variables(doc, row, on_date):
 		direction = doc.get("cost_center") or row.get("cost_center")
 		rate_usd = flt((rates.resolve("USD", row.get("supplier"), direction, on_date) or {}).get("manager"))
 	amount = flt(row.get("amount"))
-	price, delivery, extra = flt(row.get("sas_price_supplier")), flt(row.get("sas_delivery_amount")), flt(row.get("sas_extra_cost"))
+	price, delivery = flt(row.get("sas_price_supplier")), flt(row.get("sas_delivery_amount"))
 	cod = method == d.PAY_COD
 	# готові суми в гривнях: логіка (умови, відсотки, режими ПДВ) — тут, у формулі лишається просте додавання
 	novapay = round(novapay_pct(on_date) / 100 * amount, 2) if cod else 0.0
 	# закупівля: у позиції з коефіцієнтом € → $ платимо в доларах (євро × коеф × курс долара), інакше ціна × курс входу
 	purchase = qty * price * (eur_usd * rate_usd if eur_usd and rate_usd else fx)
-	# закладена комісія постачальника — від суми закупівлі (гроші, які реально переказуємо), без доставки і дод. витрат
+	# закладена комісія постачальника — від суми закупівлі (гроші, які реально переказуємо), без доставки
 	reserve = round(_reserve_pct(doc, on_date) * purchase, 2)
-	base = purchase + delivery + extra + novapay + reserve  # витрати рядка без ПДВ
+	base = purchase + delivery + novapay + reserve  # витрати рядка без ПДВ
 	vat = round(_vat_amount(_vat_params(doc, on_date), amount, base), 2)
 	return {
 		"сума_клієнта": amount,
@@ -256,7 +255,6 @@ def row_variables(doc, row, on_date):
 		"курс_usd": rate_usd,
 		"коеф_євро_долар": eur_usd,
 		"доставка": delivery,
-		"дод_витрати": extra,
 		"спосіб_оплати": method,
 		"накладний_платіж": 1 if cod else 0,
 		"комісія_новапей": novapay,

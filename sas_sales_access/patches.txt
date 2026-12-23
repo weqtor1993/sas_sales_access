@@ -38,3 +38,4 @@ sas_sales_access.patches.v0_1.cost_rules_primary2
 sas_sales_access.patches.v0_1.cost_rules_secondary
 sas_sales_access.patches.v0_1.cost_rules_all_directions
 sas_sales_access.patches.v0_1.cost_rules_reserve_on_purchase
+sas_sales_access.patches.v0_1.cost_rules_no_extra_costs

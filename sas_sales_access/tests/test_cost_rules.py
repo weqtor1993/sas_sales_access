@@ -76,7 +76,7 @@ class TestCostRules(IntegrationTestCase):
 	# --- формули ---
 
 	def test_formula_check(self):
-		cr.check_formula("ціна_входу * 0.02 + max(дод_витрати, 1)")
+		cr.check_formula("ціна_входу * 0.02 + max(доставка, 1)")
 		for bad in ("purchase *", "unknown_var * 2", "__import__('os')", ""):
 			with self.assertRaises(frappe.ValidationError, msg=bad):
 				cr.check_formula(bad)
@@ -121,8 +121,8 @@ class TestCostRules(IntegrationTestCase):
 	# --- основна формула «Витрати замовлення» ---
 
 	def test_main_formula_sums_all_parts(self):
-		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5)
-		self.assertEqual(self._sum(row), 90.0)  # 6 м × 10 + 25 + 5
+		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=30)
+		self.assertEqual(self._sum(row), 90.0)  # 6 м × 10 + доставка 30
 
 	def test_saw_and_weld_are_separate_rows_with_same_costs_as_before(self):
 		# R-49: полотно (штук × довжина = метри) і спайка (штук) — звичайні рядки; сума витрат та сама, що давала стара формула
@@ -222,7 +222,7 @@ class TestCostRules(IntegrationTestCase):
 		rule = rules[0]
 		self.assertEqual((rule.component, rule.level, rule.scope_type), (POS, "Позиція", "Усі"))
 		self.assertFalse(rule.direction or rule.supplier)
-		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
+		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
 			self.assertIn(part, rule.formula)
 
 	def test_new_direction_gets_the_same_formula(self):
@@ -237,12 +237,12 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(self._sum(_row(qty=2, sas_price_supplier=100)), 200.0)
 
 	def test_primary_2_costs_equal_primary_1(self):
-		kw = dict(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5)
+		kw = dict(qty=6, sas_price_supplier=10, sas_delivery_amount=30)
 		self.assertEqual(self._sum(_row(cost_center=P2, **kw), cost_center=P2), self._sum(_row(**kw)))
 		self.assertEqual(self._sum(_row(cost_center=P2, **kw), cost_center=P2), 90.0)
 
 	def test_secondary_costs_equal_primary_1(self):
-		kw = dict(qty=3, sas_price_supplier=100, sas_delivery_amount=20, sas_extra_cost=10)
+		kw = dict(qty=3, sas_price_supplier=100, sas_delivery_amount=30)
 		self.assertEqual(self._sum(_row(cost_center=SEC_CC, **kw), cost_center=SEC_CC), self._sum(_row(**kw)))
 		self.assertEqual(self._sum(_row(cost_center=SEC_CC, **kw), cost_center=SEC_CC), 330.0)
 
@@ -365,8 +365,8 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		cr.check_formula("комісія_новапей + комісія_постачальника + витрати_на_пдв", "Позиція")
 
 	def test_everything_in_one_rule(self):
-		# 6 м × 10 = 60 + доставка 25 + дод. 5 = 90; закладений 0,5 % від закупівлі 60 = 0,3; PP — без NovaPay і ПДВ
-		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5, amount=1000)
+		# 6 м × 10 = 60 + доставка 30 = 90; закладений 0,5 % від закупівлі 60 = 0,3; PP — без NovaPay і ПДВ
+		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=30, amount=1000)
 		terms = _dict(reserve_pct=0.5, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
 		self.assertEqual(self._sum(row, terms), 90.3)
 

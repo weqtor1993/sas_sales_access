@@ -170,13 +170,12 @@ ITEM_ROWS = [
 	_f("sas_price_client_currency", "Валюта РРЦ", "Link", options="Currency", read_only=1, in_list_view=1, columns=1),
 	_f("sas_rate_auto", "Остання автоціна, грн (службове)", "Currency", hidden=1, no_copy=1, print_hide=1),
 	_col("sas_line_col"),
-	_f("sas_delivery_amount", "Доставка", "Currency"),
+	_f("sas_delivery_amount", "Доставка, грн", "Currency", in_list_view=1, columns=1),
 	_f("sas_pair_key", "Ключ пари полотно — спайка", "Data", hidden=1, no_copy=1, print_hide=1),
 
 	_sec("sas_line_cost_sec", "Витрати позиції", LVL_COST),
 	_f("sas_price_supplier", "Ціна входу", "Float", LVL_COST, precision="4", in_list_view=1, columns=2),
 	_f("sas_price_currency", "Валюта входу", "Link", LVL_COST, options="Currency", in_list_view=1, columns=1),
-	_f("sas_extra_cost", "Дод. витрати", "Currency", LVL_COST),
 	_col("sas_line_cost_col"),
 	_f("sas_price_in_usd", "Ціна вх $ (віконка, із запасом)", "Float", LVL_COST, precision="4", read_only=1),
 
@@ -191,7 +190,7 @@ ITEM_ROWS = [
 GRID_AFTER_UOM = [
 	"sas_price_supplier", "sas_price_currency", "sas_price_client", "sas_price_client_currency", "sas_rate_manager", "sas_rate_client",
 ]
-GRID_AFTER_AMOUNT = ["sas_row_cost", "sas_row_profit", "sas_row_margin"]
+GRID_AFTER_AMOUNT = ["sas_delivery_amount", "sas_row_cost", "sas_row_profit", "sas_row_margin"]
 # Стандартні поля рядка: (поле) → (у списку, ширина, підпис або None)
 GRID_STANDARD = {
 	"item_code": (1, 3, "Позиція"), "delivery_date": (0, 2, None), "qty": (1, 1, "К-сть"), "uom": (1, 1, "Од. виміру"),
@@ -209,6 +208,7 @@ REMOVED_ORDER_FIELDS = (
 REMOVED_ITEM_FIELDS = (
 	"sas_pack_amount", "sas_sharpen", "sas_sharpen_amount",
 	"sas_length_m", "sas_total_m", "sas_weld", "sas_weld_amount",  # R-49: спайка і полотно — окремі рядки
+	"sas_extra_cost",  # R-63: додаткові витрати прибрано, усе вписується в «Доставку»
 )
 
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
