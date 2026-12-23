@@ -10,7 +10,6 @@
   "weight_google",
   "col1",
   "update_hour",
-  "novapay_pct",
   "note"
  ],
  "fields": [
@@ -56,14 +55,6 @@
    "default": "7",
    "reqd": 1,
    "description": "Курси оновлюються раз на день, не раніше цієї години; невдале оновлення повторюється щогодини."
-  },
-  {
-   "fieldname": "novapay_pct",
-   "label": "Комісія NovaPay, % від суми клієнта",
-   "fieldtype": "Float",
-   "default": "1.5",
-   "precision": "3",
-   "description": "Береться у формулах витрат як комісія_новапей — лише при способі оплати «накладний платіж» (R-26)."
   },
   {
    "fieldname": "note",

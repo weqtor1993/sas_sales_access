@@ -52,7 +52,7 @@ ORDER_VARIABLES = {
 	"сума_замовлення": "сума клієнта за все замовлення, грн (сума рядків)",
 	"к_сть_позицій": "кількість рядків у замовленні",
 	"витрати_позицій": "сума витрат усіх рядків (правила рівня «Позиція»), грн",
-	"новапей_відсоток": "% NovaPay з «Налаштувань курсів» (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — умовою на спосіб оплати",
+	"новапей_відсоток": "% NovaPay з довідника «Умови NovaPay» на дату замовлення (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — умовою на спосіб оплати",
 	"закладений_відсоток": "закладений % постачальника замовлення з його умов (частка: 0,005 = 0,5 %)",
 	"спосіб_оплати": "спосіб оплати (текст)",
 	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
@@ -183,11 +183,11 @@ def _terms(supplier, on_date):
 	return get_supplier_terms(supplier, on_date) if supplier else None
 
 
-def novapay_pct():
-	"""% NovaPay з «Налаштувань курсів»; поки налаштування не збережені — 1,5."""
-	if frappe.db.exists("Singles", {"doctype": "SAS Rate Settings", "field": "novapay_pct"}):
-		return flt(frappe.db.get_single_value("SAS Rate Settings", "novapay_pct"))
-	return 1.5
+def novapay_pct(on_date=None):
+	"""% NovaPay на дату з довідника «Умови NovaPay» (діє з); немає запису — 0."""
+	from sas_sales_access.sas_sales_access.doctype.sas_novapay_terms.sas_novapay_terms import get_novapay_pct
+
+	return get_novapay_pct(on_date)
 
 
 def _helper_pct(method, on_date):
@@ -251,7 +251,7 @@ def order_variables(doc, on_date, revenue, rows_cost):
 		"сума_замовлення": revenue,
 		"к_сть_позицій": len(doc.get("items") or []),
 		"витрати_позицій": rows_cost,
-		"новапей_відсоток": novapay_pct() / 100,
+		"новапей_відсоток": novapay_pct(on_date) / 100,
 		"закладений_відсоток": reserve,
 		"спосіб_оплати": method,
 		"накладний_платіж": 1 if method == d.PAY_COD else 0,
