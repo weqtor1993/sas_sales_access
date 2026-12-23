@@ -75,3 +75,11 @@ class TestFuzzy(IntegrationTestCase):
 		for t in self.aliases["5"][0][0]:
 			self.prefix.setdefault(oc._prefix(t), set()).add("5")
 		self.assertEqual(self.find("Морозов Тарас Васильович"), [])
+
+
+class TestPlaceholderCell(IntegrationTestCase):
+	def test_template_formula_is_placeholder_other_formula_is_not(self):
+		self.assertTrue(oc.is_placeholder_cell("ЗАПОВНИТИ", '=if(istext(B1085);"ЗАПОВНИТИ";)'))
+		self.assertTrue(oc.is_placeholder_cell("ЗАПОВНИТИ", ""))
+		self.assertFalse(oc.is_placeholder_cell("ЗАПОВНИТИ", "=VLOOKUP(B2;Sheet2!A:B;2;0)"))
+		self.assertFalse(oc.is_placeholder_cell("3162", ""))

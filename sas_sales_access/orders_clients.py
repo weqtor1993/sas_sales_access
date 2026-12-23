@@ -37,6 +37,18 @@ def phone_key(text):
 	return digits[-9:] if len(digits) >= 9 else ""
 
 
+PLACEHOLDER_FORMULA = re.compile(r'^=\s*if\(\s*istext\(\s*B\d+\s*\)\s*[;,]\s*"ЗАПОВНИТИ"\s*[;,]\s*\)\s*$', re.I)
+
+
+def is_placeholder_cell(value, formula, placeholder="ЗАПОВНИТИ"):
+	"""Клітинка «ID клієнта» ще не заповнена: текст-заглушка, звичайний або з шаблонної формули власника
+	`=if(istext(B..);"ЗАПОВНИТИ";)`. Будь-яка інша формула — не заглушка."""
+	if cell_id(value).upper() != placeholder.upper():
+		return False
+	formula = str(formula or "").strip()
+	return not formula.startswith("=") or bool(PLACEHOLDER_FORMULA.match(formula))
+
+
 def cell_id(value):
 	if isinstance(value, float) and value.is_integer():
 		value = int(value)
@@ -120,7 +132,7 @@ def fill_address_ids(sheet_id, address_sheet=ADDRESS_SHEET, orders_sheet=ORDERS_
 				report["id_name_differs"] += 1
 				review.append([n, name, current, "ID є, але ПІБ клієнта в ERP інший", current, customers[current], "ні"])
 			continue
-		if str(formula).startswith("="):
+		if str(formula).startswith("=") and not PLACEHOLDER_FORMULA.match(str(formula).strip()):
 			report["skipped_formula"] += 1
 			continue
 		report["invalid_id"] += 1
@@ -205,7 +217,7 @@ def apply_review_candidates(sheet_id, status_contains="лише за телеф�
 			continue
 		cur = cell_id(values[n - 1][i_id]) if len(values) >= n and len(values[n - 1]) > i_id else ""
 		formula = formulas[n - 1][i_id] if len(formulas) >= n and len(formulas[n - 1]) > i_id else ""
-		if str(formula).startswith("=") or cur.upper() != placeholder.upper() or norm(values[n - 1][i_name]) != norm(name):
+		if not is_placeholder_cell(cur, formula, placeholder) or norm(values[n - 1][i_name]) != norm(name):
 			skipped.append((n, name, f"у таблиці вже інше значення ({cur[:20]}) або рядок змінено"))
 			continue
 		writes.append({"range": rowcol_to_a1(n, i_id + 1), "values": [[int(candidate) if candidate.isdigit() else candidate]]})
@@ -370,3 +382,59 @@ def _replace_review(spreadsheet, rows):
 	ws.update(values=[REVIEW_TITLES_V2] + rows, range_name="A1", value_input_option="RAW")
 	ws.freeze(rows=1)
 	ws.format("1:1", {"textFormat": {"bold": True}})
+
+
+def apply_top_candidates(sheet_id, grade="імовірно той самий", placeholder="ЗАПОВНИТИ", dry_run=True):
+	"""Вписує в «адреса доставки» першого кандидата для рядків `id_збіги` з оцінкою `grade` (рішення власника 2026-12-23).
+
+	Запис лише якщо клітинка досі `placeholder` (не формула), ПІБ збігається, кандидат є в ERP. Якщо власник сам вписав ID
+	у колонку рішення — береться він. У `id_збіги` оцінка отримує позначку «— записано», рішення — записаний ID."""
+	from gspread.utils import rowcol_to_a1
+
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	address = spreadsheet.worksheet(ADDRESS_SHEET)
+	values = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	formulas = address.get_all_values(value_render_option="FORMULA")
+	header = [str(h).strip().lower() for h in values[0]]
+	i_id, i_name = header.index("id клієнта"), header.index("піб клієнта")
+	review = spreadsheet.worksheet(REVIEW_SHEET)
+	rows = review.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	if [str(h).strip() for h in rows[0]][: len(REVIEW_TITLES_V2)] != REVIEW_TITLES_V2:
+		raise frappe.ValidationError(f"Лист «{REVIEW_SHEET}» має інший склад колонок; спершу review_remaining.")
+	customers, _, _ = erp_indexes()
+	i_grade, i_top, i_decision = REVIEW_TITLES_V2.index("Оцінка"), REVIEW_TITLES_V2.index("Кандидат 1"), len(REVIEW_TITLES_V2) - 1
+
+	report, writes, marks, skipped = Counter(), [], [], []
+	for k, r in enumerate(rows[1:], start=2):
+		if len(r) <= i_grade or str(r[i_grade]).strip() != grade:
+			continue
+		report["rows"] += 1
+		n, name = int(r[0]), r[1]
+		decided = cell_id(r[i_decision]) if len(r) > i_decision else ""
+		candidate = decided or cell_id(str(r[i_top]).split(" — ")[0])
+		cur = cell_id(values[n - 1][i_id]) if len(values) >= n and len(values[n - 1]) > i_id else ""
+		formula = formulas[n - 1][i_id] if len(formulas) >= n and len(formulas[n - 1]) > i_id else ""
+		if candidate not in customers:
+			skipped.append((n, name, "кандидата немає в ERP"))
+		elif not is_placeholder_cell(cur, formula, placeholder) or norm(values[n - 1][i_name]) != norm(name):
+			skipped.append((n, name, f"у таблиці вже інше значення ({cur[:20]})"))
+		else:
+			writes.append({"range": rowcol_to_a1(n, i_id + 1), "values": [[int(candidate) if candidate.isdigit() else candidate]]})
+			marks.append({"range": rowcol_to_a1(k, i_grade + 1), "values": [[f"{grade} — записано"]]})
+			marks.append({"range": rowcol_to_a1(k, i_decision + 1), "values": [[int(candidate) if candidate.isdigit() else candidate]]})
+			report["to_write"] += 1
+	report["skipped"] = len(skipped)
+	report["dry_run"] = dry_run
+	if not dry_run and writes:
+		address.batch_update(writes, value_input_option="RAW")
+		review.batch_update(marks, value_input_option="RAW")
+	print(dict(report))
+	for s in skipped:
+		print("пропущено:", s)
+	if dry_run:
+		print("DRY RUN: таблицю не змінено.")
+	return dict(report)
