@@ -3,8 +3,7 @@
 const SAS_SAW_BUTTON = "Додати стрічкове полотно";
 const SAS_SAW_GROUP = "Стрічкові пили";
 const SAS_WINDOW_COLUMNS = ["sas_price_in_usd"];
-const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_eur_usd", "sas_eur_usd_actual", "sas_transfer_pct_actual"];
-const SAS_BATCH_FIELDS = ["sas_batch_sec", "sas_batch_no", "sas_batch_profit"];
+const SAS_WINDOW_FIELDS = ["sas_window_sec", "sas_batch_no", "sas_batch_profit", "sas_eur_usd", "sas_eur_usd_actual", "sas_transfer_pct_actual"];
 
 // Тип розрахунку напрямку беремо один раз на напрямок (кеш) — кнопка полотна з'являється одразу після вибору напрямку.
 const SAS_KIND_CACHE = {};
@@ -30,21 +29,6 @@ function sas_apply_pick(frm) {
 	frm.toggle_reqd("sas_supplier", need);
 	["items", "sec_warehouse"].forEach((f) => frm.toggle_display(f, open));
 	frm.set_intro(open ? "" : __("Спершу виберіть напрямок і постачальника — після цього можна додавати товари."), "orange");
-}
-
-// R-60: номер партії — лише для постачальників з перемикачем «Постачає партіями» (картка постачальника), обов'язковий для них.
-function sas_apply_batches(frm, uses) {
-	frm.doc.sas_uses_batches = uses ? 1 : 0;
-	SAS_BATCH_FIELDS.forEach((f) => frm.toggle_display(f, !!uses));
-	frm.toggle_reqd("sas_batch_no", !!uses && !sas_order_locked(frm));
-}
-
-function sas_load_batches(frm) {
-	if (!frm.doc.sas_supplier) return sas_apply_batches(frm, false);
-	frappe.call({
-		method: "sas_sales_access.order_logic.supplier_uses_batches",
-		args: { supplier: frm.doc.sas_supplier },
-	}).then((r) => sas_apply_batches(frm, !!r.message));
 }
 
 function sas_apply_calc_type(frm) {
@@ -238,7 +222,6 @@ frappe.ui.form.on("Sales Order", {
 		frm.set_query("sas_fop", () => ({ filters: { sas_is_fop: 1, disabled: 0 } }));
 		sas_apply_pick(frm);
 		sas_apply_calc_type(frm);
-		sas_load_batches(frm);
 		sas_toggle_address(frm);
 		if (frm.doc.customer && !sas_order_locked(frm)) {
 			// нова адреса чи контактна особа саме цього клієнта (потім її можна вибрати у вкладці «Адреса та контакт»)
@@ -272,7 +255,6 @@ frappe.ui.form.on("Sales Order", {
 	},
 	sas_supplier(frm) {
 		sas_apply_pick(frm);
-		sas_load_batches(frm);
 	},
 	sas_carrier(frm) {
 		sas_toggle_address(frm);

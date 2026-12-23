@@ -520,8 +520,6 @@ SUPPLIER_CUSTOM_FIELDS = [
     {"fieldname": "sas_price_rules_col", "fieldtype": "Column Break", "insert_after": "sas_managers_edit_prices"},
     {"fieldname": "sas_stale_highlight", "label": "Підсвічувати застарілі ціни", "fieldtype": "Check", "default": "0", "insert_after": "sas_price_rules_col"},
     {"fieldname": "sas_stale_days", "label": "Днів до застарівання", "fieldtype": "Int", "default": "30", "depends_on": "eval:doc.sas_stale_highlight", "insert_after": "sas_stale_highlight", "description": "Рахується від дати підтвердження ціни, а якщо її немає — від «Діє з»."},
-    # R-60: постачальник, що привозить товар партіями (Кьоніг): у замовленні з'являється обов'язковий номер партії.
-    {"fieldname": "sas_uses_batches", "label": "Постачає партіями (номер партії в замовленні)", "fieldtype": "Check", "default": "0", "insert_after": "sas_stale_days", "description": "Увімкнено — у замовленні цього постачальника є обов'язкове поле «Поставка (номер партії)», а прибуток рахується ще й по партії. Змінює лише адміністратор."},
 ]
 
 ITEM_CUSTOM_FIELDS = [

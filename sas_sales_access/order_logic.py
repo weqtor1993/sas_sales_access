@@ -60,7 +60,6 @@ def prepare_order(doc, method=None):
 			if direction:
 				row.cost_center = direction
 	_set_fop_warehouse(doc)
-	_set_uses_batches(doc)
 	# дата доставки не використовується, але ERPNext її вимагає
 	# (порожня або раніша за дату замовлення дата ERPNext не пропустить — ставимо дату замовлення; менеджер її не бачить і не вводить)
 	date = frappe.utils.getdate(doc.get("transaction_date") or frappe.utils.nowdate())
@@ -71,31 +70,6 @@ def prepare_order(doc, method=None):
 			row.delivery_date = doc.delivery_date
 	rates.fill_order_rates(doc)
 	cost_rules.fill_client_prices(doc)
-
-
-def _set_uses_batches(doc):
-	"""R-60: чи постачає постачальник замовлення партіями (перемикач на картці постачальника). Оплачені не чіпаємо."""
-	if doc.get("sas_payment_status") == d.PAY_STATUS_PAID:
-		return
-	doc.sas_uses_batches = 1 if supplier_uses_batches(doc.get("sas_supplier")) else 0
-
-
-@frappe.whitelist()
-def supplier_uses_batches(supplier=None):
-	"""Постачальник привозить товар партіями: в замовленні обов'язковий номер партії. Читання не потребує права на Supplier
-	(менеджер його не має), повертається лише ознака."""
-	return bool(supplier) and bool(frappe.db.get_value("Supplier", supplier, "sas_uses_batches"))
-
-
-def _check_batch(doc):
-	"""R-60: для постачальника з партіями номер партії обов'язковий; для решти — не зберігається."""
-	if doc.get("sas_uses_batches"):
-		if not (doc.get("sas_batch_no") or "").strip():
-			frappe.throw(_("Постачальник {0} постачає партіями — вкажіть номер партії (поле «Поставка (номер партії)»)").format(doc.get("sas_supplier")))
-		doc.sas_batch_no = doc.sas_batch_no.strip()
-	elif doc.get("sas_batch_no") and doc.get("sas_supplier"):
-		doc.sas_batch_no = None
-		doc.sas_batch_profit = 0
 
 
 def _set_fop_warehouse(doc):
@@ -112,7 +86,6 @@ def _set_fop_warehouse(doc):
 def validate_order_logic(doc, method=None):
 	before = doc.get_doc_before_save()
 	_check_direction_supplier(doc, before)
-	_check_batch(doc)
 	_check_documents(doc)
 	_check_delivery_address(doc)
 	_auto_advance_status(doc)

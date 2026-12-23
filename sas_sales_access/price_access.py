@@ -66,10 +66,10 @@ def supplier_validate(doc, method=None):
 		return
 	before = doc.get_doc_before_save()
 	if before is None:
-		changed = bool(doc.get(FLAG) or doc.get("sas_stale_highlight") or doc.get("sas_uses_batches"))
+		changed = bool(doc.get(FLAG) or doc.get("sas_stale_highlight"))
 	else:
 		changed = any(
-			(before.get(f) or 0) != (doc.get(f) or 0) for f in (FLAG, "sas_stale_highlight", "sas_stale_days", "sas_uses_batches")
+			(before.get(f) or 0) != (doc.get(f) or 0) for f in (FLAG, "sas_stale_highlight", "sas_stale_days")
 		)
 	if changed:
 		frappe.throw(frappe._("Перемикачі прайсу змінює лише адміністратор."), frappe.PermissionError)

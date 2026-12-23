@@ -88,15 +88,11 @@ def evaluate(formula, values):
 		return 0.0
 
 
-# Значення, яких не показуємо в «як пораховано»: менеджер читає таблицю витрат, а коефіцієнт € → $ із запасом йому не відкривають (R-21).
-HIDDEN_IN_EXPLAIN = ("спосіб_оплати", "коеф_євро_долар")
-
-
 def explain(formula, values):
 	"""Формула і значення змінних, що в ній використані: «як пораховано» для таблиці витрат замовлення."""
 	used = [
 		name for name in values
-		if name in formula and name not in HIDDEN_IN_EXPLAIN and not callable(values[name])
+		if name in formula and name not in ("спосіб_оплати",) and not callable(values[name])
 	]
 	if not used:
 		return formula
