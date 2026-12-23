@@ -529,3 +529,78 @@ def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВН
 	if dry_run:
 		print("DRY RUN: ERP і таблицю не змінено.")
 	return dict(report)
+
+
+def enrich_from_orders(sheet_id, placeholder="ЗАПОВНИТИ", apply_grade="імовірно той самий", dry_run=True):
+	"""Для клієнтів «адреса доставки» без ID шукає додаткові телефони і ПІБ отримувача в рядках листа «Замовлення»
+	(колонки «телефон», «піб отримувача» — там вони часто заповнені, а в «адреса доставки» ні) і повторює нечіткий пошук
+	по всіх знайдених телефонах. Кандидат з оцінкою `apply_grade` вписується в «адреса доставки»; решта лишається
+	без змін (далі — `create_missing_clients`). Порожні клітинки: `placeholder=''`."""
+	from gspread.utils import rowcol_to_a1
+
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	address = spreadsheet.worksheet(ADDRESS_SHEET)
+	values = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	formulas = address.get_all_values(value_render_option="FORMULA")
+	header = [str(h).strip().lower() for h in values[0]]
+	try:
+		i_id, i_name, i_phone, i_rec = header.index("id клієнта"), header.index("піб клієнта"), header.index("телефон"), header.index("піб отримувача")
+	except ValueError:
+		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» немає колонок «ID клієнта», «ПІБ клієнта», «телефон», «ПІБ отримувача»: {values[0]}")
+	orders = spreadsheet.worksheet(ORDERS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+	oh = [str(h).strip().lower() for h in orders[0]]
+	try:
+		o_name, o_phone, o_rec = oh.index("піб"), oh.index("телефон"), oh.index("піб отримувача")
+	except ValueError:
+		raise frappe.ValidationError(f"У листі «{ORDERS_SHEET}» немає колонок «піб», «телефон», «піб отримувача»: {orders[0]}")
+	phones, recs = defaultdict(set), defaultdict(set)
+	for r in orders[1:]:
+		if len(r) > o_rec and str(r[o_name]).strip():
+			key = norm(r[o_name])
+			if phone_key(r[o_phone]):
+				phones[key].add(str(r[o_phone]).strip())
+			if str(r[o_rec]).strip():
+				recs[key].add(str(r[o_rec]).strip())
+
+	customers, by_name, by_phone = erp_indexes()
+	by_phone_tail = defaultdict(set)
+	for key, ids in by_phone.items():
+		by_phone_tail[key[-7:]] |= ids
+	aliases, prefix = build_fuzzy_index(customers)
+
+	report, writes = Counter(), []
+	for n, row in enumerate(values[1:], start=2):
+		name = str(row[i_name]).strip() if len(row) > i_name else ""
+		if not name:
+			continue
+		cur = cell_id(row[i_id]) if len(row) > i_id else ""
+		formula = formulas[n - 1][i_id] if len(formulas) >= n and len(formulas[n - 1]) > i_id else ""
+		if not is_placeholder_cell(cur, formula, placeholder):
+			continue
+		report["rows"] += 1
+		key = norm(name)
+		extra_phones = phones.get(key, set())
+		extra_recs = recs.get(key, set())
+		if extra_phones or extra_recs:
+			report["has_extra_data"] += 1
+		queries = [(1.0, name), (0.9, str(row[i_rec]))] + [(0.9, x) for x in sorted(extra_recs)]
+		best = (0, None, "")
+		for phone in [str(row[i_phone])] + sorted(extra_phones):
+			for cid, score, why in fuzzy_candidates(queries, phone, aliases, prefix, by_phone, by_phone_tail, limit=1):
+				if score > best[0]:
+					best = (score, cid, why)
+		if best[1] and best[0] >= 0.9 and apply_grade:
+			report["to_write"] += 1
+			writes.append({"range": rowcol_to_a1(n, i_id + 1), "values": [[int(best[1]) if best[1].isdigit() else best[1]]]})
+			print(n, name, "→", best[1], customers[best[1]], f"{best[0]:.0%}", best[2])
+	report["dry_run"] = dry_run
+	if not dry_run and writes:
+		address.batch_update(writes, value_input_option="RAW")
+	print(dict(report))
+	if dry_run:
+		print("DRY RUN: таблицю не змінено.")
+	return dict(report)
