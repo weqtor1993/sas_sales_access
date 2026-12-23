@@ -1,0 +1,73 @@
+{
+ "actions": [],
+ "autoname": "format:TRF-{#####}",
+ "creation": "2026-12-23 14:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "supplier",
+  "valid_from",
+  "pct",
+  "note"
+ ],
+ "fields": [
+  {
+   "description": "Постачальник, якому ви платите комісію за переказ коштів. Постачальник без запису комісії не має (0).",
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Постачальник",
+   "options": "Supplier",
+   "reqd": 1
+  },
+  {
+   "description": "Комісія діє з цієї дати (можна вказати дату наперед). Старі замовлення лишаються за своєю ставкою.",
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Діє з",
+   "reqd": 1
+  },
+  {
+   "description": "Береться у формулах витрат як комісія_переказу: % від закупівлі позиції (для Кьоніга — від суми в доларах × курс долара).",
+   "fieldname": "pct",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Комісія за переказ коштів, % від закупівлі",
+   "precision": "3",
+   "reqd": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Примітка"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-23 14:00:00",
+ "modified_by": "Administrator",
+ "module": "SAS Sales Access",
+ "name": "SAS Transfer Terms",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "valid_from",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "supplier",
+ "track_changes": 1
+}

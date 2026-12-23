@@ -220,7 +220,7 @@ class TestCostRules(IntegrationTestCase):
 		rule = rules[0]
 		self.assertEqual((rule.component, rule.level, rule.scope_type), (POS, "Позиція", "Усі"))
 		self.assertFalse(rule.direction or rule.supplier)
-		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
+		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "комісія_переказу", "витрати_на_пдв"):
 			self.assertIn(part, rule.formula)
 
 	def test_new_direction_gets_the_same_formula(self):
