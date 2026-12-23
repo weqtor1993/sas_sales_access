@@ -85,6 +85,30 @@ class TestOrderLogic(IntegrationTestCase):
 		code = fop_mod.fop_warehouse(d.FOP_REAL_CODES[0])
 		ol._check_documents(_order(sas_fop=code, **kw))
 
+	def test_start_statuses_are_automatic(self):
+		# R-64: ФОП → документи «запит»; чек «потрібен» лише для способів з галочкою «Потрібен чек»
+		doc = _order(sas_buyer_type=d.BUYER_TYPE_FOP, sas_payment_method=d.PAY_PP)
+		ol._auto_statuses(doc)
+		self.assertEqual((doc.sas_docs_status, doc.sas_receipt_status), (d.DOCS_REQUEST, d.RECEIPT_NOT_NEEDED))
+		for method in (d.PAY_COD, d.PAY_CARD_KEY):
+			doc = _order(sas_payment_method=method)
+			ol._auto_statuses(doc)
+			self.assertEqual((doc.sas_docs_status, doc.sas_receipt_status), (d.DOCS_NOT_NEEDED, d.RECEIPT_REQUIRED), method)
+
+	def test_auto_statuses_do_not_touch_worked_statuses(self):
+		doc = _order(sas_docs_status=d.DOCS_SENT, sas_receipt_status=d.RECEIPT_DEFERRED, sas_payment_method=d.PAY_PP)
+		ol._auto_statuses(doc)
+		self.assertEqual((doc.sas_docs_status, doc.sas_receipt_status), (d.DOCS_SENT, d.RECEIPT_DEFERRED))
+		doc = _order(sas_docs_status=d.DOCS_REQUEST)  # «запит», поставлений менеджером для ФО, лишається
+		ol._auto_statuses(doc)
+		self.assertEqual(doc.sas_docs_status, d.DOCS_REQUEST)
+
+	def test_receipt_flag_is_set_in_payment_methods(self):
+		self.assertTrue(fop_mod.needs_receipt(d.PAY_COD))
+		self.assertTrue(fop_mod.needs_receipt(d.PAY_CARD_KEY))
+		self.assertFalse(fop_mod.needs_receipt(d.PAY_PP))
+		self.assertFalse(fop_mod.needs_receipt(None))
+
 	def test_receipt_never_blocks_saving(self):
 		self._docs(sas_payment_method=d.PAY_COD, sas_receipt_status=None)
 

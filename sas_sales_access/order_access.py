@@ -22,7 +22,7 @@ ACCOUNTANT_ROLE = "SAS Accountant"
 # Поля, які менеджер може змінювати після «оплачено».
 EDITABLE_AFTER_PAID = {"sas_delivery_status"}
 # Значення статусу документів, які може ставити менеджер.
-MANAGER_DOCS_STATUSES = {d.DOCS_NOT_NEEDED, d.DOCS_ISSUED, d.DOCS_SENT}
+MANAGER_DOCS_STATUSES = {d.DOCS_NOT_NEEDED, d.DOCS_REQUEST, d.DOCS_ISSUED, d.DOCS_SENT}
 
 
 def _roles(user=None):

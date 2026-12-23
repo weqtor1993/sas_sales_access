@@ -208,8 +208,31 @@ function sas_toggle_address(frm) {
 	});
 }
 
+// R-64: «Дата доставки» не використовується. ERPNext (sales_order.js, toggle_delivery_date) робить її обов'язковою в кожному рядку
+// для типу «Sales», а зміна дати замовлення ще й очищає її в рядках — тож знімаємо вимогу і підставляємо дату замовлення.
+function sas_relax_delivery_date(frm) {
+	const relax = () => {
+		const grid = frm.fields_dict.items && frm.fields_dict.items.grid;
+		if (grid) grid.toggle_reqd("delivery_date", false);
+	};
+	relax();
+	setTimeout(relax, 0); // після обробників самого ERPNext
+	const date = frm.doc.transaction_date || frappe.datetime.get_today();
+	if (frm.doc.docstatus === 0) {
+		if (!frm.doc.delivery_date) frm.doc.delivery_date = date;
+		(frm.doc.items || []).forEach((row) => { if (!row.delivery_date) row.delivery_date = frm.doc.delivery_date; });
+	}
+}
+
 frappe.ui.form.on("Sales Order", {
+	onload(frm) { sas_relax_delivery_date(frm); },
+	order_type(frm) { sas_relax_delivery_date(frm); },
+	skip_delivery_note(frm) { sas_relax_delivery_date(frm); },
+	transaction_date(frm) { setTimeout(() => sas_relax_delivery_date(frm), 100); },
+	validate(frm) { sas_relax_delivery_date(frm); },
+	before_save(frm) { sas_relax_delivery_date(frm); },
 	refresh(frm) {
+		sas_relax_delivery_date(frm);
 		frm.set_query("sas_supplier", () => ({
 			query: "sas_sales_access.order_logic.order_supplier_query", filters: { direction: frm.doc.sas_direction || "" },
 		}));

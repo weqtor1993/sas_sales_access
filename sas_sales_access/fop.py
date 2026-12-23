@@ -15,8 +15,6 @@ from .dictionaries import (
 	BUYER_TYPE_FO,
 	BUYER_TYPE_FOP,
 	DOCS_NOT_NEEDED,
-	PAY_CARD_KEY,
-	PAY_COD,
 	PAY_PP,
 	PAY_STATUS_WARRANTY,
 	PAYMENT_METHODS,
@@ -28,8 +26,9 @@ from .dictionaries import (
 	RECEIPT_FAILED,
 )
 
-# ФО: чек обов'язковий, якщо гроші пройшли через касу нашого ФОПа (накладний платіж, картка ФОПа).
-RECEIPT_METHODS = (PAY_COD, PAY_CARD_KEY)
+def needs_receipt(method):
+	"""Чи потребує спосіб оплати чека: галочка «Потрібен чек» у способі оплати (керує власник в адмінці; накладний платіж, картка-ключ)."""
+	return bool(method and frappe.db.get_value("Mode of Payment", method, "sas_needs_receipt"))
 
 
 def warehouse_validate(doc, method=None):
@@ -96,7 +95,7 @@ def document_requirements(buyer_type, method):
 	return {
 		"fop": fop,
 		"invoice": buyer_type == BUYER_TYPE_FOP and method == PAY_PP,
-		"receipt": buyer_type == BUYER_TYPE_FO and method in RECEIPT_METHODS,
+		"receipt": buyer_type == BUYER_TYPE_FO and needs_receipt(method),
 	}
 
 

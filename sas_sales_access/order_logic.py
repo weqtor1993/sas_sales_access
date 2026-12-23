@@ -68,8 +68,20 @@ def prepare_order(doc, method=None):
 	for row in doc.get("items") or []:
 		if not row.get("delivery_date") or frappe.utils.getdate(row.delivery_date) < date:
 			row.delivery_date = doc.delivery_date
+	_auto_statuses(doc)
 	rates.fill_order_rates(doc)
 	cost_rules.fill_client_prices(doc)
+
+
+def _auto_statuses(doc):
+	"""R-64: початкові статуси документів і чека ставляться самі — менеджер їх не заповнює.
+
+	Документи: покупець ФОП → «запит», інакше «не потрібні». Чек: спосіб оплати з галочкою «Потрібен чек» → «потрібен»,
+	інакше «не потрібен». Змінюються лише поки статус «стартовий»; далі ним керують бухгалтер і директор."""
+	if doc.get("sas_docs_status") in (None, "", d.DOCS_NOT_NEEDED):  # уже поставлений вручну «запит» не чіпаємо
+		doc.sas_docs_status = d.DOCS_REQUEST if doc.get("sas_buyer_type") == d.BUYER_TYPE_FOP else d.DOCS_NOT_NEEDED
+	if doc.get("sas_receipt_status") in (None, "", d.RECEIPT_NOT_NEEDED, d.RECEIPT_REQUIRED):
+		doc.sas_receipt_status = d.RECEIPT_REQUIRED if fop.needs_receipt(doc.get("sas_payment_method")) else d.RECEIPT_NOT_NEEDED
 
 
 def _set_fop_warehouse(doc):

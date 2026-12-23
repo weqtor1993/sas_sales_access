@@ -214,6 +214,12 @@ REMOVED_ITEM_FIELDS = (
 # Стандартні поля ERPNext із прибутком: від бухгалтера закриваємо (рівень 2).
 HIDDEN_STANDARD_ITEM_FIELDS = ("valuation_rate", "gross_profit")
 
+# R-64: чи потребує спосіб оплати чека — галочка в самому способі оплати (керує власник в адмінці).
+MODE_OF_PAYMENT_FIELDS = [
+	{"fieldname": "sas_needs_receipt", "label": "Потрібен чек", "fieldtype": "Check", "insert_after": "type", "in_list_view": 1,
+	 "description": "Замовлення з цим способом оплати отримує статус чека «потрібен» — бухгалтер оформлює чек."},
+]
+
 # R-57: ФОП = склад. Реквізити і нумерація рахунків — додаткові поля складу (Warehouse); склад-джерело замовлення і є ФОП.
 WAREHOUSE_FIELDS = [
 	{"fieldname": "sas_fop_sec", "label": "ФОП", "fieldtype": "Section Break", "insert_after": "company"},
@@ -359,6 +365,10 @@ def ensure_form_layout():
 		("is_subcontracted", "hidden", 1, "Check"),
 		("delivery_date", "hidden", 1, "Check"),
 		("delivery_date", "reqd", 0, "Check"),
+		# R-64: стандартні статуси ERPNext (складська накладна, платіжні документи) не використовуємо — є наші «Статус доставки» і «Статус оплати».
+		# На формі вони й так приховані, але стоять у стандартних фільтрах списку замовлень — прибираємо звідти.
+		("delivery_status", "in_standard_filter", 0, "Check"),
+		("advance_payment_status", "in_standard_filter", 0, "Check"),
 		("shipping_rule", "hidden", 1, "Check"),
 		("incoterm", "hidden", 1, "Check"),
 		("named_place", "hidden", 1, "Check"),
@@ -402,7 +412,7 @@ def ensure_order_fields():
 		for fieldname in names:
 			frappe.db.delete("Custom Field", {"name": f"{doctype}-{fieldname}"})
 	create_custom_fields(
-		{"Sales Order": order, "Sales Order Item": items, "Cost Center": COST_CENTER_FIELDS, "Warehouse": WAREHOUSE_FIELDS},
+		{"Sales Order": order, "Sales Order Item": items, "Cost Center": COST_CENTER_FIELDS, "Warehouse": WAREHOUSE_FIELDS, "Mode of Payment": MODE_OF_PAYMENT_FIELDS},
 		ignore_validate=True
 	)
 	_sync_custom_fields("Sales Order", order)
