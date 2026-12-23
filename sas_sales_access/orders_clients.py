@@ -438,3 +438,94 @@ def apply_top_candidates(sheet_id, grade="імовірно той самий", p
 	if dry_run:
 		print("DRY RUN: таблицю не змінено.")
 	return dict(report)
+
+
+AD_PREFIX = "ad"
+
+
+def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВНИТИ", dry_run=True):
+	"""Створює в ERP клієнтів для рядків «адреса доставки», яких не вдалося зіставити (рішення власника 2026-12-23).
+
+	Клієнт отримує ID `<prefix>-N` (за замовчуванням `ad-1`, `ad-2`… — «ad» = адреса доставки; як `pvc-` для віконки),
+	тип за ПІБ (ТОВ/ФОП/ФО), територія «Ukraine», контакт із телефоном. ID вписується в «адреса доставки».
+	Ідемпотентно: якщо клієнт `<prefix>-*` з таким самим ПІБ уже є — береться він, дубль не створюється.
+	Рядок `id_збіги` (якщо є) позначається «— створено»."""
+	from gspread.utils import rowcol_to_a1
+
+	from .brain_sheets_import import CUSTOMER_TYPE_BY_GROUP, TERRITORY
+	from .name_parser import customer_group_for
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	address = spreadsheet.worksheet(ADDRESS_SHEET)
+	values = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	formulas = address.get_all_values(value_render_option="FORMULA")
+	header = [str(h).strip().lower() for h in values[0]]
+	try:
+		i_id, i_name, i_phone = header.index("id клієнта"), header.index("піб клієнта"), header.index("телефон")
+	except ValueError:
+		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» не знайдено колонок «ID клієнта», «ПІБ клієнта», «телефон»: {values[0]}")
+
+	existing = {norm(n): c for c, n in frappe.db.sql("select name, customer_name from tabCustomer where name like %s", (f"{prefix}-%",))}
+	numbers = [int(c.rsplit("-", 1)[1]) for c in existing.values() if c.rsplit("-", 1)[1].isdigit()]
+	next_n = max(numbers or [0]) + 1
+
+	report, writes, made = Counter(), [], {}
+	for n, row in enumerate(values[1:], start=2):
+		name = str(row[i_name]).strip() if len(row) > i_name else ""
+		if not name:
+			continue
+		cur = cell_id(row[i_id]) if len(row) > i_id else ""
+		formula = formulas[n - 1][i_id] if len(formulas) >= n and len(formulas[n - 1]) > i_id else ""
+		if not is_placeholder_cell(cur, formula, placeholder):
+			continue
+		key = norm(name)
+		if key in existing:
+			cid = existing[key]
+			report["reused"] += 1
+		else:
+			cid = f"{prefix}-{next_n}"
+			next_n += 1
+			existing[key] = cid
+			made[cid] = (name, str(row[i_phone]).strip() if len(row) > i_phone else "")
+			report["to_create"] += 1
+		writes.append({"range": rowcol_to_a1(n, i_id + 1), "values": [[cid]]})
+		print(n, cid, name)
+
+	report["dry_run"] = dry_run
+	if not dry_run:
+		for cid, (name, phone) in made.items():
+			doc = frappe.get_doc({
+				"doctype": "Customer", "customer_name": name[:140].rstrip(),
+				"customer_type": CUSTOMER_TYPE_BY_GROUP[customer_group_for(name)], "territory": TERRITORY,
+			})
+			doc.insert(ignore_permissions=True, set_name=cid)
+			if phone:
+				frappe.get_doc({
+					"doctype": "Contact", "first_name": name[:140].rstrip(),
+					"links": [{"link_doctype": "Customer", "link_name": cid}],
+					"phone_nos": [{"phone": phone, "is_primary_phone": 1, "is_primary_mobile_no": 1}],
+				}).insert(ignore_permissions=True)
+		frappe.db.commit()
+		if writes:
+			address.batch_update(writes, value_input_option="RAW")
+		try:
+			review = spreadsheet.worksheet(REVIEW_SHEET)
+			rows = review.get_all_values(value_render_option="UNFORMATTED_VALUE")
+			by_row = {int(r[0]): k for k, r in enumerate(rows[1:], start=2) if str(r[0]).isdigit()}
+			marks = []
+			for w in writes:
+				n = int(re.sub(r"\D", "", w["range"]))
+				if n in by_row:
+					marks.append({"range": rowcol_to_a1(by_row[n], len(REVIEW_TITLES_V2)), "values": [[w["values"][0][0]]]})
+					marks.append({"range": rowcol_to_a1(by_row[n], len(REVIEW_TITLES_V2) - 1), "values": [["створено в ERP"]]})
+			if marks:
+				review.batch_update(marks, value_input_option="RAW")
+		except Exception as e:  # лист-довідник необов'язковий
+			print("id_збіги не оновлено:", e)
+	print(dict(report))
+	if dry_run:
+		print("DRY RUN: ERP і таблицю не змінено.")
+	return dict(report)
