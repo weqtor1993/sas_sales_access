@@ -37,4 +37,4 @@ sas_sales_access.patches.v0_1.cost_rules_primary1_vars
 sas_sales_access.patches.v0_1.cost_rules_primary2
 sas_sales_access.patches.v0_1.cost_rules_secondary
 sas_sales_access.patches.v0_1.cost_rules_all_directions
-sas_sales_access.patches.v0_1.cost_rules_transfer_fee
+sas_sales_access.patches.v0_1.cost_rules_reserve_on_purchase

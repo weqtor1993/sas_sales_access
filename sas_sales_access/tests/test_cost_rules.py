@@ -143,7 +143,9 @@ class TestCostRules(IntegrationTestCase):
 	def test_supplier_commission_from_terms(self):
 		terms = _dict(reserve_pct=2, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
 		with patch.object(cr, "_terms", return_value=terms):
-			self.assertEqual(self._sum(_row(supplier="S", sas_price_supplier=0)), 20.0)  # 2 % від 1000
+			# закупівля 2 × 100 = 200, комісія 2 % від закупівлі = 4 (доставка в базу не входить)
+			self.assertEqual(self._sum(_row(supplier="S", sas_price_supplier=100)), 204.0)
+			self.assertEqual(self._sum(_row(supplier="S", sas_price_supplier=100, sas_delivery_amount=50)), 254.0)
 
 	# --- ПДВ ---
 
@@ -172,7 +174,7 @@ class TestCostRules(IntegrationTestCase):
 		row = _row(supplier="Аллтех", cost_center=P1, amount=1000, sas_price_supplier=300, qty=2, sas_delivery_amount=50)
 		with patch.object(cr, "_terms", return_value=terms):
 			costs = self._sum(row, cost_center=P1, sas_payment_method=d.PAY_PP)
-		self.assertEqual(costs, 655.0)  # 600 + 50 + 0,5 % × 1000
+		self.assertEqual(costs, 653.0)  # 600 + 50 + 0,5 % × 600 (закупівля)
 
 	def test_vat_own_only_with_vat_method(self):
 		self.assertEqual(self._vat("знімає % від суми клієнта", method=d.PAY_PP), 800.0)
@@ -220,7 +222,7 @@ class TestCostRules(IntegrationTestCase):
 		rule = rules[0]
 		self.assertEqual((rule.component, rule.level, rule.scope_type), (POS, "Позиція", "Усі"))
 		self.assertFalse(rule.direction or rule.supplier)
-		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "комісія_переказу", "витрати_на_пдв"):
+		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
 			self.assertIn(part, rule.formula)
 
 	def test_new_direction_gets_the_same_formula(self):
@@ -363,10 +365,10 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		cr.check_formula("комісія_новапей + комісія_постачальника + витрати_на_пдв", "Позиція")
 
 	def test_everything_in_one_rule(self):
-		# 6 м × 10 + доставка 25 + дод. 5 = 90; закладений 0,5 % від 1000 = 5; PP — без NovaPay і ПДВ
+		# 6 м × 10 = 60 + доставка 25 + дод. 5 = 90; закладений 0,5 % від закупівлі 60 = 0,3; PP — без NovaPay і ПДВ
 		row = _row(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5, amount=1000)
 		terms = _dict(reserve_pct=0.5, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
-		self.assertEqual(self._sum(row, terms), 95.0)
+		self.assertEqual(self._sum(row, terms), 90.3)
 
 	def test_novapay_cash_on_delivery_uses_dated_rate(self):
 		frappe.db.delete("SAS NovaPay Terms")
@@ -394,10 +396,10 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		self.assertEqual(self._sum(row, terms, sas_payment_method=d.PAY_VAT), 850.0)
 
 	def test_ready_made_amounts_are_in_money(self):
-		row = _row(qty=1, sas_price_supplier=0, amount=1000)
+		row = _row(qty=1, sas_price_supplier=500, amount=1000)
 		terms = _dict(reserve_pct=2, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
 		with patch.object(cr, "_terms", return_value=terms):
 			vals = cr.row_variables(_order([row], sas_payment_method=d.PAY_COD), row, DATE)
-		self.assertEqual(vals["комісія_постачальника"], 20.0)
+		self.assertEqual(vals["комісія_постачальника"], 10.0)  # 2 % від закупівлі 500, не від суми клієнта 1000
 		self.assertEqual(vals["комісія_новапей"], 15.0)  # 1,5 % від 1000 (довідник «Умови NovaPay»)
 		self.assertEqual(vals["витрати_на_пдв"], 0.0)
