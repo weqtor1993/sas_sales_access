@@ -219,7 +219,7 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(len(rules), 1)
 		rule = rules[0]
 		self.assertEqual((rule.component, rule.level, rule.direction), (POS, "Позиція", P1))
-		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "новапей_відсоток", "закладений_відсоток", "з_пдв"):
+		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
 			self.assertIn(part, rule.formula)
 
 	def test_other_directions_have_no_rules_yet(self):
@@ -334,10 +334,12 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		with patch.object(cr, "_terms", return_value=terms or _dict(reserve_pct=0, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)):
 			return round(sum(a for _r, _c, a, _t in cr.row_costs(order, row, DATE)), 2)
 
-	def test_row_variables_have_commissions_and_vat_functions(self):
-		for name in ("новапей_відсоток", "закладений_відсоток", "пдв_від(база)", "з_пдв(база)"):
+	def test_row_variables_have_ready_made_commissions_and_vat(self):
+		for name in ("комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
 			self.assertIn(name, cr.ROW_VARIABLES)
-		cr.check_formula("з_пдв(к_сть) + пдв_від(1) + новапей_відсоток + закладений_відсоток", "Позиція")
+		for gone in ("курс_менеджера", "витрати_до_цього", "новапей_відсоток", "з_пдв(база)"):
+			self.assertNotIn(gone, cr.ROW_VARIABLES)
+		cr.check_formula("комісія_новапей + комісія_постачальника + витрати_на_пдв", "Позиція")
 
 	def test_everything_in_one_rule(self):
 		# 6 м × 10 + доставка 25 + дод. 5 = 90; закладений 0,5 % від 1000 = 5; PP — без NovaPay і ПДВ
@@ -357,9 +359,24 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		with patch.object(cr, "_helper_pct", return_value=0.07):
 			self.assertEqual(self._sum(row, sas_payment_method=d.PAY_VAT_OMIKS), 170.0)  # 100 + 7 % × 1000
 
-	def test_vat_amount_not_hidden_in_explain(self):
+	def test_explain_names_the_vat_variable(self):
 		row = _row(qty=1, sas_price_supplier=100, amount=1000)
 		order = _order([row])
 		lines = cr.row_costs(order, row, DATE)
 		self.assertEqual(len(lines), 1)
-		self.assertIn("з_пдв", lines[0][3])
+		self.assertIn("витрати_на_пдв", lines[0][3])
+
+	def test_vat_variable_includes_commissions_in_base(self):
+		# режим «зараховує % як прибуток»: витрати = (1 − 15 %) × сума клієнта, незалежно від решти складових
+		terms = _dict(reserve_pct=0.5, vat_foreign_pct=0, vat_own_pct=15, vat_own_mode="зараховує % від суми клієнта як прибуток")
+		row = _row(qty=2, sas_price_supplier=300, amount=1000, sas_delivery_amount=50)
+		self.assertEqual(self._sum(row, terms, sas_payment_method=d.PAY_VAT), 850.0)
+
+	def test_ready_made_amounts_are_in_money(self):
+		row = _row(qty=1, sas_price_supplier=0, amount=1000)
+		terms = _dict(reserve_pct=2, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
+		with patch.object(cr, "_terms", return_value=terms):
+			vals = cr.row_variables(_order([row], sas_payment_method=d.PAY_COD), row, DATE)
+		self.assertEqual(vals["комісія_постачальника"], 20.0)
+		self.assertEqual(vals["комісія_новапей"], 15.0)  # 1,5 % від 1000 (довідник «Умови NovaPay»)
+		self.assertEqual(vals["витрати_на_пдв"], 0.0)

@@ -36,8 +36,7 @@ ROW_VARIABLES = {
 	"к_сть": "кількість (для полотна — метри)",
 	"ціна_входу": "ціна дилера (вхід) за одиницю чи метр, у валюті прайсу (€ або грн)",
 	"ціна_клієнта": "ціна клієнта за одиницю чи метр (підказка з прайсу)",
-	"курс_входу": "курс менеджера для ціни входу: 1, якщо ціна в гривнях, інакше курс менеджера рядка",
-	"курс_менеджера": "курс менеджера рядка (EUR чи USD за правилами курсів)",
+	"курс_входу": "курс менеджера для ціни входу цієї позиції: 1, якщо ціна в гривнях, інакше курс менеджера (EUR чи USD) за валютою позиції",
 	"курс_клієнта": "курс клієнта рядка",
 	"курс_usd": "курс менеджера USD (потрібен у віконці)",
 	"коеф_євро_долар": "коефіцієнт € → $ із запасом (лише віконка, інакше 0)",
@@ -45,11 +44,9 @@ ROW_VARIABLES = {
 	"дод_витрати": "додаткові витрати з рядка, грн",
 	"спосіб_оплати": "спосіб оплати (текст)",
 	"накладний_платіж": "1, якщо накладний платіж, інакше 0",
-	"витрати_до_цього": "витрати рядка, пораховані складовими з меншим порядком",
-	"новапей_відсоток": "% NovaPay з довідника «Умови NovaPay» на дату замовлення (частка: 0,015 = 1,5 %). Береться лише при накладному платежі — умовою на спосіб оплати",
-	"закладений_відсоток": "закладений % постачальника замовлення з його умов (частка: 0,005 = 0,5 %)",
-	"пдв_від(база)": "функція: ПДВ рядка, грн — за способом оплати і умовами постачальника, від суми клієнта рядка. База — витрати рядка без ПДВ. 0, якщо ПДВ не застосовується",
-	"з_пдв(база)": "функція: база плюс ПДВ рядка (те саме, що база + пдв_від(база)), щоб не писати базу двічі",
+	"комісія_новапей": "комісія NovaPay рядка, грн: % з довідника «Умови NovaPay» на дату замовлення від суми клієнта; 0, якщо спосіб оплати не «накладний платіж»",
+	"комісія_постачальника": "закладена комісія постачальника рядка, грн: закладений % з його умов від суми клієнта",
+	"витрати_на_пдв": "витрати на ПДВ рядка, грн: за способом оплати й умовами постачальника (допомога з чужим товаром; власний ПДВ — знімає %, зараховує % як прибуток, зменшує чистий прибуток). Враховує закупівлю, доставку, дод. витрати і обидві комісії. 0, якщо ПДВ не застосовується",
 }
 # Змінні рівня «Замовлення» (одне обчислення на все замовлення).
 ORDER_VARIABLES = {
@@ -63,7 +60,7 @@ ORDER_VARIABLES = {
 	"витрати_до_цього": "витрати позицій плюс складові рівня «Замовлення» з меншим порядком",
 	"пдв_від(база)": "функція: ПДВ, грн — за способом оплати і умовами постачальника (допомога з чужим товаром; власний ПДВ — знімає %, зараховує % як прибуток, зменшує чистий прибуток). База — витрати без ПДВ, зазвичай `витрати_до_цього`. 0, якщо ПДВ не застосовується",
 }
-FUNCTION_NAMES = ("пдв_від", "з_пдв")
+FUNCTION_NAMES = ("пдв_від",)  # лише рівень «Замовлення»
 
 SAFE_FUNCS = {"min": min, "max": max, "abs": abs, "round": round}
 
@@ -73,15 +70,15 @@ def variables_for(level):
 
 
 def _var_names(level):
-	return [k for k in variables_for(level) if "(" not in k] + list(FUNCTION_NAMES)
+	return [k for k in variables_for(level) if "(" not in k] + (list(FUNCTION_NAMES) if level == LEVEL_ORDER else [])
 
 
 def sample_vars(level=LEVEL_ROW):
 	"""Умовні значення всіх змінних: для перевірки формули при збереженні правила і кнопки «Перевірити»."""
 	values = {name: 1.0 for name in variables_for(level) if "(" not in name}
 	values.update(спосіб_оплати="", накладний_платіж=0)
-	values["пдв_від"] = lambda base=0: flt(base)
-	values["з_пдв"] = lambda base=0: flt(base)
+	if level == LEVEL_ORDER:
+		values["пдв_від"] = lambda base=0: flt(base)
 	return values
 
 
@@ -216,10 +213,7 @@ def _vat_params(doc, on_date):
 
 
 def _vat_functions(vat, revenue):
-	return {
-		"пдв_від": lambda base=0: round(_vat_amount(vat, revenue, flt(base)), 2),
-		"з_пдв": lambda base=0: round(flt(base) + _vat_amount(vat, revenue, flt(base)), 2),
-	}
+	return {"пдв_від": lambda base=0: round(_vat_amount(vat, revenue, flt(base)), 2)}
 
 
 def _reserve_pct(doc, on_date):
@@ -241,24 +235,30 @@ def row_variables(doc, row, on_date):
 	if eur_usd:
 		direction = doc.get("cost_center") or row.get("cost_center")
 		rate_usd = flt((rates.resolve("USD", row.get("supplier"), direction, on_date) or {}).get("manager"))
+	amount = flt(row.get("amount"))
+	price, delivery, extra = flt(row.get("sas_price_supplier")), flt(row.get("sas_delivery_amount")), flt(row.get("sas_extra_cost"))
+	cod = method == d.PAY_COD
+	# готові суми в гривнях: логіка (умови, відсотки, режими ПДВ) — тут, у формулі лишається просте додавання
+	novapay = round(novapay_pct(on_date) / 100 * amount, 2) if cod else 0.0
+	reserve = round(_reserve_pct(doc, on_date) * amount, 2)
+	base = qty * price * fx + delivery + extra + novapay + reserve  # витрати рядка без ПДВ
+	vat = round(_vat_amount(_vat_params(doc, on_date), amount, base), 2)
 	return {
-		"сума_клієнта": flt(row.get("amount")),
+		"сума_клієнта": amount,
 		"к_сть": qty,
-		"ціна_входу": flt(row.get("sas_price_supplier")),
+		"ціна_входу": price,
 		"ціна_клієнта": flt(row.get("sas_price_client")),
 		"курс_входу": fx,
-		"курс_менеджера": rate_manager,
 		"курс_клієнта": flt(row.get("sas_rate_client")),
 		"курс_usd": rate_usd,
 		"коеф_євро_долар": eur_usd,
-		"доставка": flt(row.get("sas_delivery_amount")),
-		"дод_витрати": flt(row.get("sas_extra_cost")),
+		"доставка": delivery,
+		"дод_витрати": extra,
 		"спосіб_оплати": method,
-		"накладний_платіж": 1 if method == d.PAY_COD else 0,
-		"витрати_до_цього": 0.0,
-		"новапей_відсоток": novapay_pct(on_date) / 100,
-		"закладений_відсоток": _reserve_pct(doc, on_date),
-		**_vat_functions(_vat_params(doc, on_date), flt(row.get("amount"))),
+		"накладний_платіж": 1 if cod else 0,
+		"комісія_новапей": novapay,
+		"комісія_постачальника": reserve,
+		"витрати_на_пдв": vat,
 	}
 
 
@@ -309,7 +309,8 @@ def _run_rules(rules, values, sum_key):
 			amount = evaluate(rule.formula, values)
 			text = explain(rule.formula, values)
 		amount = round(amount, 2)
-		values["витрати_до_цього"] = round(values["витрати_до_цього"] + amount, 2)
+		if "витрати_до_цього" in values:  # лише рівень «Замовлення»
+			values["витрати_до_цього"] = round(values["витрати_до_цього"] + amount, 2)
 		lines.append((rule.name, rule.component, amount, text))
 	return lines
 
