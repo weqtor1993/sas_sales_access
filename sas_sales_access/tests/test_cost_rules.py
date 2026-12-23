@@ -313,3 +313,97 @@ class TestCostRules(IntegrationTestCase):
 		self.assertEqual(rows[0]["component"], f"Тест {self.tag}")
 		self.assertEqual([r["priority"] for r in rows], sorted(r["priority"] for r in rows))
 
+
+
+SEC = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Вторинка%"]}, "name")
+WIN = frappe.db.get_value("Cost Center", {"cost_center_name": ["like", "%Віконка%"]}, "name")
+
+
+class TestSecondaryAndKonigRules(IntegrationTestCase):
+	"""R-60: формули Вторинки (напрямок) і Кьоніга (постачальник; не залежить від напрямку)."""
+
+	def setUp(self):
+		from sas_sales_access.patches.v0_1 import cost_rules_secondary_konig as patch_mod
+
+		patcher = patch.object(frappe.db, "commit")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.addCleanup(frappe.db.rollback)
+		self.patch_mod = patch_mod
+		patch_mod.execute()  # ідемпотентно: правила вже є після migrate, тут лише гарантуємо їхню наявність
+		self.konig = patch_mod.find_konig()
+
+	def _lines(self, order, row):
+		lines = cr.row_costs(order, row, DATE)
+		rows_cost = sum(a for _r, _c, a, _t in lines)
+		lines += cr.order_costs(order, DATE, row.get("amount") or 0, rows_cost)
+		return lines
+
+	# --- Вторинка ---
+
+	def test_secondary_formula(self):
+		row = _row(cost_center=SEC, qty=3, sas_price_supplier=100, sas_price_currency="UAH", sas_delivery_amount=20, sas_extra_cost=10, amount=1000)
+		order = _order([row], cost_center=SEC)
+		got = _by_component(self._lines(order, row))
+		self.assertEqual(got[POS], 330.0)  # 3 × 100 + доставка 20 + дод. витрати 10
+		self.assertEqual(got[VAT], 0.0)  # оплата не з ПДВ
+
+	def test_secondary_price_in_euro_uses_manager_rate(self):
+		row = _row(cost_center=SEC, qty=2, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50, amount=1000)
+		got = _by_component(self._lines(_order([row], cost_center=SEC), row))
+		self.assertEqual(got[POS], 1000.0)  # 2 × 10 € × 50
+
+	def test_secondary_novapay_only_cash_on_delivery(self):
+		row = _row(cost_center=SEC, qty=1, sas_price_supplier=0, amount=1000)
+		pp = _by_component(self._lines(_order([row], cost_center=SEC), row))
+		cod = _by_component(self._lines(_order([row], cost_center=SEC, sas_payment_method=d.PAY_COD), row))
+		self.assertEqual(pp[COMM], 0.0)
+		self.assertEqual(cod[COMM], 15.0)  # 1,5 % від суми клієнта
+
+	# --- Кьоніг ---
+
+	def _konig_costs(self, **order_kw):
+		row = _row(cost_center=WIN, supplier=self.konig, qty=2, sas_price_supplier=10, sas_price_currency="EUR",
+			sas_delivery_amount=100, sas_extra_cost=50, amount=2000)
+		order = _order([row], cost_center=WIN, sas_eur_usd=1.2, **order_kw)
+		with patch("sas_sales_access.rates.resolve", return_value={"manager": 44.0}):
+			return self._lines(order, row)
+
+	def test_konig_formula_matches_owner_formula(self):
+		if not self.konig:
+			self.skipTest("постачальника Кьоніг немає на стенді")
+		got = _by_component(self._konig_costs())
+		# (к_сть × ціна € × коеф + комісія 6 %) × курс $ + дод. витрати + доставка
+		expected = (2 * 10 * 1.2 + 0.06 * 2 * 10 * 1.2) * 44 + 50 + 100
+		self.assertAlmostEqual(got[POS] + got["Комісія за переказ"] + got[VAT], round(expected, 2), places=2)
+		self.assertEqual(got[POS], 1206.0)
+		self.assertEqual(got["Комісія за переказ"], 63.36)
+
+	def test_konig_rule_does_not_depend_on_direction(self):
+		if not self.konig:
+			self.skipTest("постачальника Кьоніг немає на стенді")
+		rules = cr.find_rules(self.konig, SEC, d.PAY_PP, DATE, "Позиція")
+		self.assertEqual({r.component for r in rules}, {POS, "Комісія за переказ"})
+		self.assertTrue(all(r.scope_type == "Постачальник" for r in rules))
+
+	def test_konig_has_no_reserve_commission(self):
+		if not self.konig:
+			self.skipTest("постачальника Кьоніг немає на стенді")
+		self.assertNotIn(COMM, _by_component(self._konig_costs(sas_payment_method=d.PAY_COD)))
+
+	def test_konig_uses_batches(self):
+		if not self.konig:
+			self.skipTest("постачальника Кьоніг немає на стенді")
+		self.assertEqual(frappe.db.get_value("Supplier", self.konig, "sas_uses_batches"), 1)
+
+	def test_coefficient_hidden_in_explain(self):
+		if not self.konig:
+			self.skipTest("постачальника Кьоніг немає на стенді")
+		text = " | ".join(t for _r, _c, _a, t in self._konig_costs())
+		self.assertIn("коеф_євро_долар", text)  # назва змінної у формулі є
+		self.assertNotIn("коеф_євро_долар =", text)  # значення менеджеру не показуємо
+
+	def test_patch_is_idempotent(self):
+		before = frappe.db.count("SAS Cost Rule")
+		self.patch_mod.execute()
+		self.assertEqual(frappe.db.count("SAS Cost Rule"), before)

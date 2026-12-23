@@ -116,11 +116,16 @@ FLOW_ROWS = [
 	("sas_costlines_sec", "З чого складаються витрати", "Section Break", {"permlevel": LVL_COST, "collapsible": 1}),
 	_f("sas_cost_lines", "З чого складаються витрати", "Table", LVL_COST, options="SAS Order Cost Line", read_only=1),
 
-	_sec("sas_window_sec", "Віконка", LVL_COST),
+	# R-60: партія — властивість постачальника (перемикач «Постачає партіями»), а не напрямку; блок показується лише для таких постачальників
+	_sec("sas_batch_sec", "Поставка (партія)", LVL_COST),
 	_f("sas_batch_no", "Поставка (номер партії)", "Data", LVL_COST),
+	_f("sas_uses_batches", "Постачальник постачає партіями", "Check", hidden=1, read_only=1, print_hide=1),
+	_col("sas_batch_col"),
 	_f("sas_batch_profit", "Прибуток поставки, грн", "Currency", LVL_COST, read_only=1),
-	_col("sas_window_col"),
+
+	_sec("sas_window_sec", "Віконка", LVL_COST),
 	_f("sas_eur_usd", "Коефіцієнт € → $ (із запасом)", "Float", LVL_DIR_ACC, precision="4"),
+	_col("sas_window_col"),
 	_f("sas_eur_usd_actual", "Коефіцієнт € → $ (фактичний)", "Float", LVL_DIR_ONLY, precision="4"),
 	_f("sas_transfer_pct_actual", "Комісія за переказ (фактична), %", "Percent", LVL_DIR_ONLY),
 
