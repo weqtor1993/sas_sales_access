@@ -443,16 +443,18 @@ def apply_top_candidates(sheet_id, grade="імовірно той самий", p
 AD_PREFIX = "ad"
 
 
-def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВНИТИ", dry_run=True):
+def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВНИТИ", managers=None, dry_run=True):
 	"""Створює в ERP клієнтів для рядків «адреса доставки», яких не вдалося зіставити (рішення власника 2026-12-23).
 
 	Клієнт отримує ID `<prefix>-N` (за замовчуванням `ad-1`, `ad-2`… — «ad» = адреса доставки; як `pvc-` для віконки),
 	тип за ПІБ (ТОВ/ФОП/ФО), територія «Ukraine», контакт із телефоном. ID вписується в «адреса доставки».
 	Ідемпотентно: якщо клієнт `<prefix>-*` з таким самим ПІБ уже є — береться він, дубль не створюється.
-	Рядок `id_збіги` (якщо є) позначається «— створено»."""
+	`managers` — email менеджерів напрямку таблиці (Катя — первинка-1 і вторинка, Надя — первинка-2); вони призначаються
+	новим клієнтам, а для повторно використаних додаються до наявних. Рядок `id_збіги` (якщо є) позначається «— створено»."""
 	from gspread.utils import rowcol_to_a1
 
 	from .brain_sheets_import import CUSTOMER_TYPE_BY_GROUP, TERRITORY
+	from .customer_assignment import set_managers
 	from .name_parser import customer_group_for
 	from .sheets_export import _get_client
 
@@ -495,12 +497,16 @@ def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВН
 		print(n, cid, name)
 
 	report["dry_run"] = dry_run
+	if isinstance(managers, str):
+		managers = [m for m in re.split(r"[\s,;]+", managers) if m]
 	if not dry_run:
 		for cid, (name, phone) in made.items():
 			doc = frappe.get_doc({
 				"doctype": "Customer", "customer_name": name[:140].rstrip(),
 				"customer_type": CUSTOMER_TYPE_BY_GROUP[customer_group_for(name)], "territory": TERRITORY,
 			})
+			if managers:
+				set_managers(doc, managers)
 			doc.insert(ignore_permissions=True, set_name=cid)
 			if phone:
 				frappe.get_doc({
@@ -509,6 +515,8 @@ def create_missing_clients(sheet_id, prefix=AD_PREFIX, placeholder="ЗАПОВН
 					"phone_nos": [{"phone": phone, "is_primary_phone": 1, "is_primary_mobile_no": 1}],
 				}).insert(ignore_permissions=True)
 		frappe.db.commit()
+		if managers:
+			assign_ad_clients(sheet_id, managers, prefix=prefix, dry_run=False, _address=(values, i_id))
 		if writes:
 			address.batch_update(writes, value_input_option="RAW")
 		try:
@@ -603,4 +611,50 @@ def enrich_from_orders(sheet_id, placeholder="ЗАПОВНИТИ", apply_grade="
 	print(dict(report))
 	if dry_run:
 		print("DRY RUN: таблицю не змінено.")
+	return dict(report)
+
+
+def assign_ad_clients(sheet_id, managers, prefix=AD_PREFIX, dry_run=True, _address=None):
+	"""Додає менеджерів напрямку клієнтам `<prefix>-N`, ID яких стоїть у «адреса доставки» цієї таблиці
+	(Катя — первинка-1 і вторинка, Надя — первинка-2; менеджер, який уже є в картці, не дублюється, інші не прибираються).
+	Для вже створених клієнтів, коли `create_missing_clients` запускали без `managers`."""
+	from .customer_assignment import _ensure_manager, normalize_managers, set_managers
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	if isinstance(managers, str):
+		managers = [m for m in re.split(r"[\s,;]+", managers) if m]
+	managers = normalize_managers(managers)
+	if not managers:
+		raise frappe.ValidationError("Не вказано менеджерів")
+	if _address:
+		values, i_id = _address
+		# ID у таблиці ще не записано в цьому прогоні — беремо клієнтів із ERP за ПІБ
+		ids = set()
+	else:
+		values = _get_client().open_by_key(sheet_id).worksheet(ADDRESS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+		i_id = [str(h).strip().lower() for h in values[0]].index("id клієнта")
+		ids = {cell_id(r[i_id]) for r in values[1:] if len(r) > i_id and cell_id(r[i_id]).startswith(f"{prefix}-")}
+	if _address:
+		names = {norm(r[[str(h).strip().lower() for h in values[0]].index("піб клієнта")]) for r in values[1:]}
+		ids = {c for c, n in frappe.db.sql("select name, customer_name from tabCustomer where name like %s", (f"{prefix}-%",)) if norm(n) in names}
+	for m in managers:
+		_ensure_manager(m)
+	report = Counter()
+	for cid in sorted(ids):
+		doc = frappe.get_doc("Customer", cid)
+		have = [r.user for r in doc.get("managers") or []]
+		merged = list(dict.fromkeys(have + managers))
+		if merged == have:
+			report["already"] += 1
+			continue
+		report["to_assign"] += 1
+		if not dry_run:
+			set_managers(doc, merged)
+			doc.save(ignore_permissions=True)
+	if not dry_run:
+		frappe.db.commit()
+	report["dry_run"] = dry_run
+	print(dict(report))
 	return dict(report)
