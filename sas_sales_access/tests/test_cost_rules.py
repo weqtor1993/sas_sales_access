@@ -214,15 +214,25 @@ class TestCostRules(IntegrationTestCase):
 			cr.apply_costs(order)
 			self.assertEqual(order.sas_salary_percent, 20)
 
-	def test_primary_1_2_and_secondary_have_one_identical_rule_each(self):
-		rules = frappe.get_all("SAS Cost Rule", fields=["component", "level", "direction", "formula"])
-		self.assertEqual({r.direction for r in rules}, {P1, P2, SEC_CC})
-		self.assertEqual(len(rules), 3)
-		self.assertEqual(len({r.formula for r in rules}), 1)
-		for rule in rules:
-			self.assertEqual((rule.component, rule.level), (POS, "Позиція"))
+	def test_one_rule_for_all_directions(self):
+		rules = frappe.get_all("SAS Cost Rule", fields=["component", "level", "scope_type", "direction", "supplier", "formula"])
+		self.assertEqual(len(rules), 1)
+		rule = rules[0]
+		self.assertEqual((rule.component, rule.level, rule.scope_type), (POS, "Позиція", "Усі"))
+		self.assertFalse(rule.direction or rule.supplier)
 		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
-			self.assertIn(part, rules[0].formula)
+			self.assertIn(part, rule.formula)
+
+	def test_new_direction_gets_the_same_formula(self):
+		self.assertEqual(self._sum(_row(cost_center="Новий напрямок", qty=2, sas_price_supplier=100), cost_center="Новий напрямок"), 200.0)
+
+	def test_supplier_rule_with_same_component_overrides_general_one(self):
+		# так працюватиме формула постачальника (Кьоніг): та сама складова — замінює, а не додається
+		sup = frappe.get_all("Supplier", limit=1, pluck="name")[0]
+		frappe.get_doc({"doctype": "SAS Cost Rule", "component": POS, "level": "Позиція", "valid_from": "2020-01-01", "scope_type": "Постачальник",
+			"supplier": sup, "mode": "Формула", "formula": "к_сть * ціна_входу * 2", "priority": 10}).insert(ignore_permissions=True)
+		self.assertEqual(self._sum(_row(supplier=sup, qty=2, sas_price_supplier=100)), 400.0)
+		self.assertEqual(self._sum(_row(qty=2, sas_price_supplier=100)), 200.0)
 
 	def test_primary_2_costs_equal_primary_1(self):
 		kw = dict(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5)
