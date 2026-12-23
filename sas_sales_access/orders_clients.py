@@ -333,7 +333,8 @@ def review_remaining(sheet_id, placeholder="ЗАПОВНИТИ", dry_run=True):
 
 	orders = spreadsheet.worksheet(ORDERS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
 	oh = [str(h).strip().lower() for h in orders[0]]
-	order_count = Counter(norm(r[oh.index("піб")]) for r in orders[1:] if len(r) > oh.index("піб") and isinstance(r[0], (int, float)))
+	# У віконці в «Замовлення» немає колонки «піб» клієнта — лічильник замовлень тоді нульовий.
+	order_count = Counter(norm(r[oh.index("піб")]) for r in orders[1:] if len(r) > oh.index("піб") and isinstance(r[0], (int, float))) if "піб" in oh else Counter()
 
 	def get(row, key):
 		return str(row[col[key]]).strip() if key in col and len(row) > col[key] else ""
