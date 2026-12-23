@@ -214,18 +214,24 @@ class TestCostRules(IntegrationTestCase):
 			cr.apply_costs(order)
 			self.assertEqual(order.sas_salary_percent, 20)
 
-	def test_only_primary_1_has_one_rule_with_everything(self):
+	def test_primary_1_and_2_have_one_identical_rule_each(self):
 		rules = frappe.get_all("SAS Cost Rule", fields=["component", "level", "direction", "formula"])
-		self.assertEqual(len(rules), 1)
-		rule = rules[0]
-		self.assertEqual((rule.component, rule.level, rule.direction), (POS, "Позиція", P1))
+		self.assertEqual({r.direction for r in rules}, {P1, P2})
+		self.assertEqual(len(rules), 2)
+		self.assertEqual(len({r.formula for r in rules}), 1)
+		for rule in rules:
+			self.assertEqual((rule.component, rule.level), (POS, "Позиція"))
 		for part in ("к_сть", "ціна_входу", "курс_входу", "доставка", "дод_витрати", "комісія_новапей", "комісія_постачальника", "витрати_на_пдв"):
-			self.assertIn(part, rule.formula)
+			self.assertIn(part, rules[0].formula)
+
+	def test_primary_2_costs_equal_primary_1(self):
+		kw = dict(qty=6, sas_price_supplier=10, sas_delivery_amount=25, sas_extra_cost=5)
+		self.assertEqual(self._sum(_row(cost_center=P2, **kw), cost_center=P2), self._sum(_row(**kw)))
+		self.assertEqual(self._sum(_row(cost_center=P2, **kw), cost_center=P2), 90.0)
 
 	def test_other_directions_have_no_rules_yet(self):
-		for cc in (P2, SEC_CC):
-			if cc:
-				self.assertEqual(self._sum(_row(cost_center=cc, qty=2, sas_price_supplier=100), cost_center=cc), 0.0)
+		if SEC_CC:
+			self.assertEqual(self._sum(_row(cost_center=SEC_CC, qty=2, sas_price_supplier=100), cost_center=SEC_CC), 0.0)
 
 	# --- ціна для клієнта (R-53) ---
 
