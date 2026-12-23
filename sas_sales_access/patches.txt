@@ -41,3 +41,4 @@ sas_sales_access.patches.v0_1.cost_rules_reserve_on_purchase
 sas_sales_access.patches.v0_1.cost_rules_no_extra_costs
 sas_sales_access.patches.v0_1.payment_methods_receipt_flag
 sas_sales_access.patches.v0_1.cost_center_main_removed
+sas_sales_access.patches.v0_1.cost_rules_konig

@@ -217,7 +217,7 @@ class TestCostRules(IntegrationTestCase):
 			self.assertEqual(order.sas_salary_percent, 20)
 
 	def test_one_rule_for_all_directions(self):
-		rules = frappe.get_all("SAS Cost Rule", fields=["component", "level", "scope_type", "direction", "supplier", "formula"])
+		rules = frappe.get_all("SAS Cost Rule", filters={"scope_type": "Усі"}, fields=["component", "level", "scope_type", "direction", "supplier", "formula"])
 		self.assertEqual(len(rules), 1)
 		rule = rules[0]
 		self.assertEqual((rule.component, rule.level, rule.scope_type), (POS, "Позиція", "Усі"))
@@ -403,3 +403,38 @@ class TestPrimary1SingleRule(IntegrationTestCase):
 		self.assertEqual(vals["комісія_постачальника"], 10.0)  # 2 % від закупівлі 500, не від суми клієнта 1000
 		self.assertEqual(vals["комісія_новапей"], 15.0)  # 1,5 % від 1000 (довідник «Умови NovaPay»)
 		self.assertEqual(vals["витрати_на_пдв"], 0.0)
+
+
+class TestKonigRule(IntegrationTestCase):
+	"""T4.3а: правило постачальника Кьоніг перекриває загальне — закупівля в доларах, комісія переказу в закладеному %."""
+
+	def setUp(self):
+		patcher = patch.object(frappe.db, "commit")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.addCleanup(frappe.db.rollback)
+		from sas_sales_access.patches.v0_1.cost_rules_konig import find_konig
+
+		self.konig = find_konig()
+		if not self.konig:
+			self.skipTest("на стенді немає постачальника Кьоніг")
+
+	def _sum(self, row, **order_kw):
+		order = _order([row], **order_kw)
+		terms = _dict(reserve_pct=4.5, vat_foreign_pct=0, vat_own_pct=0, vat_own_mode=None)
+		with patch.object(cr, "_terms", return_value=terms), patch("sas_sales_access.rates.resolve", return_value={"manager": 44}):
+			return round(sum(a for _r, _c, a, _t in cr.row_costs(order, row, DATE)), 2)
+
+	def test_rule_exists_for_konig_only(self):
+		self.assertTrue(frappe.db.exists("SAS Cost Rule", {"component": POS, "scope_type": "Постачальник", "supplier": self.konig}))
+		self.assertEqual(frappe.db.count("SAS Cost Rule", {"scope_type": "Усі"}), 1)
+
+	def test_purchase_in_dollars_with_transfer_commission(self):
+		# 2 × 10 € × 1,2 × 44 = 1056; комісія 4,5 % від закупівлі = 47,52; доставка 50
+		row = _row(supplier=self.konig, qty=2, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50, sas_delivery_amount=50)
+		self.assertEqual(self._sum(row, sas_eur_usd=1.2), 1153.52)
+
+	def test_without_coefficient_falls_back_to_euro_rate(self):
+		# 2 × 10 € × 50 = 1000; 4,5 % = 45; доставка 50
+		row = _row(supplier=self.konig, qty=2, sas_price_supplier=10, sas_price_currency="EUR", sas_rate_manager=50, sas_delivery_amount=50)
+		self.assertEqual(self._sum(row), 1095.0)
