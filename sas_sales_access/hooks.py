@@ -69,7 +69,11 @@ doc_events = {
     "Warehouse": {"validate": "sas_sales_access.fop.warehouse_validate"},
     # TZ-07 T3.1e: курси менеджера і клієнта фіксуються в рядку замовлення.
     # TZ-07 T4.1а: менеджер замовлення, замок після «оплачено», статус документів (order_access.py).
+    # TZ-07 R-66: префікс напрямку для номера замовлення.
+    "Cost Center": {"validate": "sas_sales_access.order_naming.validate_cost_center"},
     "Sales Order": {
+        # R-66: номер замовлення префікс-РРРРММДД-NNN (вище за стандартну серію).
+        "autoname": "sas_sales_access.order_naming.autoname",
         # R-53: підстановка постачальника/напрямку в рядки, курси і ціни клієнта — до розрахунку сум ERPNext.
         "before_validate": "sas_sales_access.order_logic.prepare_order",
         "validate": [

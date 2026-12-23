@@ -240,7 +240,11 @@ COST_CENTER_FIELDS = [
 		"fieldname": "sas_calc_type", "label": "Тип розрахунку замовлень", "fieldtype": "Select",
 		"options": "\nстандартний\nпили\nвіконка", "insert_after": "cost_center_name",
 		"description": "Стандартний — вторинка; пили — первинка (кнопка «Стрічкове полотно»); віконка — партія, коефіцієнт € → $.",
-	}
+	},
+	{
+		"fieldname": "sas_order_prefix", "label": "Префікс замовлення", "fieldtype": "Data", "insert_after": "sas_calc_type",
+		"description": "Латиниця і цифри, унікальний (напр. P1). Номер замовлення: префікс-РРРРММДД-NNN, напр. P1-20261223-001. Зміна діє лише на нові замовлення.",
+	},
 ]
 
 # Властивості, які синхронізуються в уже створені Custom Field (create_custom_fields їх не оновлює).
@@ -425,6 +429,9 @@ def ensure_order_fields():
 	from .order_logic import seed_calc_types
 
 	seed_calc_types()
+	from .order_naming import seed_prefixes
+
+	seed_prefixes()
 	ensure_form_layout()
 	for doctype in ("Sales Order", "Sales Order Item", "Cost Center", "Warehouse"):
 		frappe.clear_cache(doctype=doctype)
