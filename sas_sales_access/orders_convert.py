@@ -179,6 +179,37 @@ def _has_weld(src):
 	return bool(src["weld_choice"]) or bool(src["weld_price"])
 
 
+SPLIT_FIELDS = ("ttn", "receipt", "supplier")
+
+
+def _split_value(src, key):
+	"""Значення поля для порівняння рядків замовлення; чек — лише посилання чи номер (не «-», «IBAN», «чек відкладено»)."""
+	value = src[key]
+	if key == "receipt" and not (value.lower().startswith("http") or value.isdigit()):
+		return ""
+	return value
+
+
+def split_group(group):
+	"""Рядки клієнта за день → списки рядків окремих замовлень.
+
+	Рядок приєднується до першого замовлення, з яким його ТТН, чек і постачальник сумісні (порожнє значення сумісне з будь-яким);
+	інакше починається нове замовлення. Порядок рядків зберігається."""
+	orders = []  # [{"known": {поле: значення}, "items": [...]}]
+	for src, n in group:
+		for order in orders:
+			if all(not _split_value(src, f) or not order["known"].get(f) or order["known"][f] == _split_value(src, f) for f in SPLIT_FIELDS):
+				break
+		else:
+			order = {"known": {}, "items": []}
+			orders.append(order)
+		for f in SPLIT_FIELDS:
+			if _split_value(src, f) and not order["known"].get(f):
+				order["known"][f] = _split_value(src, f)
+		order["items"].append((src, n))
+	return [o_["items"] for o_ in orders]
+
+
 def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 	"""Рядки джерела (словники з `parse_source_row`) → (рядки листа обміну, звіт). Чиста функція, без запису."""
 	titles = o.titles_for(calc_type)
@@ -198,14 +229,22 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 		key = (src["date"], f"#{n}" if unknown else customer)
 		groups.setdefault(key, []).append((src, n))
 
+	# Один клієнт за день = одне замовлення, але різні ТТН, чек чи постачальник = окремі замовлення (рішення власника).
+	orders = []
+	for (day, _), group in groups.items():
+		parts = split_group(group)
+		if len(parts) > 1:
+			report["split_groups"] += 1
+		orders.extend((day, items, len(parts) > 1) for items in parts)
+
 	counters = defaultdict(int)
 	out = []
-	for (day, _), items in groups.items():
+	for day, items, was_split in orders:
 		counters[day] += 1
 		order_id = f"{prefix}-{day.strftime('%Y%m%d')}-{counters[day]:03d}"
 		report["orders"] += 1
 		for key in ORDER_LEVEL:
-			values = {s[key] for s, _ in items if s[key]}  # порожнє значення не конфліктує
+			values = {_split_value(s, key) for s, _ in items if _split_value(s, key)}  # порожнє значення не конфліктує
 			if len(values) > 1:
 				report["conflicts"].append((order_id, key, sorted(values)[:4]))
 		for src, n in items:
@@ -220,6 +259,8 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 				notes.append("к-сть не вказана → 1")
 			if not has_money(src):
 				report["rows_without_money"] += 1
+			if was_split:
+				notes.append("замовлення розділено за ТТН/чеком/постачальником")
 			if _has_weld(src):
 				report["weld_lines"] += 1
 			elif day < WELD_DATA_FROM:
@@ -233,10 +274,10 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 				"supplier": src["supplier"], "carrier": src["carrier"], "ttn": src["ttn"],
 			}
 			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"],
-				amount=_money(amount - weld), cost=cost, result="конвертація: " + "; ".join(notes) if notes else "")
+				amount=_money(amount - weld), cost=cost, profit=_money(amount - weld - cost), result="конвертація: " + "; ".join(notes) if notes else "")
 			out.append(saw)
 			if _has_weld(src):
-				out.append(dict(common, item=WELD_ITEM, qty=qty, amount=weld, cost=0.0, result=""))
+				out.append(dict(common, item=WELD_ITEM, qty=qty, amount=weld, cost=0.0, profit=weld, result=""))
 			report["source_rows"] += 1
 			report["sum_amount"] += amount
 			report["sum_cost"] += cost

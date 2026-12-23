@@ -16,7 +16,7 @@ HEADER = ["дата", "рк", "LTV", "id клієнта", "піб", "товар"
 
 def raw(**kw):
 	row = {h: "" for h in HEADER}
-	names = {"date": "дата", "customer": "id клієнта", "item": "товар", "length": "довжина пили", "qty": "к-сть", "choice": "вибір: зварка",
+	names = {"receipt": "чек", "date": "дата", "customer": "id клієнта", "item": "товар", "length": "довжина пили", "qty": "к-сть", "choice": "вибір: зварка",
 		"weld": "ціна: зварка", "delivery": "доставка", "amount": "вартість замовлення", "cost": "витрати", "profit": "дохід",
 		"supplier": "склад", "manager": "менеджер", "ttn": "номер ТТН", "price": "ціна\nклієнт"}
 	base = {"date": "03.01.2017", "customer": "243", "item": "Armoth PREMIUM 50X1,0", "length": 5.15, "qty": 2, "amount": 1037, "cost": 810,
@@ -149,3 +149,24 @@ class TestConvertRows(IntegrationTestCase):
 		rows, report, _ = convert([raw(ttn=""), raw(ttn="2045")])
 		self.assertEqual(report["conflicts"], [])
 		self.assertEqual(c._text("#N/A (Did not find value '' in VLOOKUP evaluation.)"), "")
+
+	def test_group_is_split_by_ttn_receipt_and_supplier(self):
+		rows, report, _ = convert([
+			raw(customer="1", ttn="A1"), raw(customer="1", ttn="A2"),                 # різні ТТН → два замовлення
+			raw(customer="2", supplier="омікс"), raw(customer="2", supplier="фесюк"),   # різні постачальники
+			raw(customer="3", receipt="https://kasa/x"), raw(customer="3", receipt="https://kasa/y"),  # різні чеки
+		])
+		ids = [line(rows, i)["name"] for i in range(6)]
+		self.assertEqual(len(set(ids)), 6)
+		self.assertEqual(report["split_groups"], 3)
+		self.assertEqual(report["conflicts"], [])  # після розділення конфліктів немає
+		self.assertIn("розділено", line(rows, 0)["result"])
+
+	def test_empty_ttn_row_stays_with_first_order_and_nonreceipt_values_do_not_split(self):
+		rows, report, _ = convert([raw(customer="1", ttn=""), raw(customer="1", ttn="A1"), raw(customer="1", receipt="-"), raw(customer="1", receipt="IBAN")])
+		self.assertEqual({line(rows, i)["name"] for i in range(4)}, {"P1-20170103-001"})
+		self.assertEqual(report.get("split_groups", 0), 0)
+
+	def test_profit_column_per_line(self):
+		rows, _, _ = convert([raw(date="12.01.2023", choice=True, weld=100, amount=1506, cost=1145, profit=361)])
+		self.assertEqual(line(rows, 0)["profit"] + line(rows, 1)["profit"], 361.0)
