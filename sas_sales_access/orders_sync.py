@@ -10,9 +10,9 @@
 - скрипт нічого не очищає (`wipe` недоступний): лист із даними з іншими заголовками не змінюється;
   лист без даних (лише заголовки) дозволено переписати — поки склад колонок погоджується.
 
-Запуск (dry-run за замовчуванням):
+Запуск (dry-run за замовчуванням; calc_type: пили — первинка-1 і 2, стандартний — вторинка, віконка):
     bench --site frontend execute sas_sales_access.orders_sync.create_orders_sheet \
-        --kwargs "{'sheet_id': '<id таблиці>', 'dry_run': False}"
+        --kwargs "{'sheet_id': '<id таблиці>', 'calc_type': 'пили', 'dry_run': False}"
 """
 
 import frappe
@@ -22,79 +22,87 @@ from .sheets_export import _get_client
 
 ORDERS_SHEET = "замовлення_erp"
 
+# Склад колонок повторює порядок і назви листа «Замовлення» первинки-1 (рішення власника 2026-12-23: «максимально
+# наблизити до того, що є», щоб лист заповнювався простими посиланнями на лист «Замовлення»). Нове — лише перша колонка
+# «ID замовлення» і службові в кінці. Не переносяться (рішення T4.1, R-44): оплата доставки, швидке замовлення, зварка,
+# коробка, метраж, сталь, послуги, борги (T-SUP), звірки; LTV рахує ERP.
+#
 # Рівні колонки:
 #   order — значення на замовлення, повторюється на кожному його рядку (різні значення = конфлікт у звіті);
 #   row   — значення позиції;
 #   sum   — сума по позиції; сума по ID замовлення = сума замовлення (звірка грошей, Додаток Г.3);
-#   ctrl  — тільки для звірки, в ERP не записується;
+#   ctrl  — тільки для звірки/діагностики, в ERP не записується;
 #   sys   — службова, пише скрипт.
-# Третій елемент — куди піде в ERP (SO — Sales Order, SOI — рядок замовлення).
+# Четвертий елемент — куди піде в ERP (SO — Sales Order, SOI — рядок замовлення).
+# П'ятий (необов'язковий) — типи розрахунку напрямку, де колонка потрібна (за замовчуванням усі).
+SAW, WINDOW = ("пили",), ("віконка",)
+
 ORDER_COLUMNS = [
-	# (ключ, заголовок, рівень, куди в ERP)
+	# (ключ, заголовок, рівень, куди в ERP[, типи розрахунку])
 	("name", "ID замовлення", "order", "SO.name (R-66)"),
-	("date", "Дата замовлення", "order", "SO.transaction_date"),
-	("customer_id", "ID клієнта", "order", "SO.customer (1-й спосіб зіставлення)"),
-	("customer_name", "ПІБ клієнта", "order", "SO.customer (3-й спосіб)"),
-	("manager", "Менеджер", "order", "SO.sas_manager"),
-	("channel", "Рекламний канал", "order", "SO.sas_sales_source"),
-	("buyer_type", "Тип покупця", "order", "SO.sas_buyer_type (ФО / ФОП)"),
-	("fop", "ФОП", "order", "SO.sas_fop (КОЕ, КЮІ, РГБ, 💰)"),
-	("payment_method", "Спосіб оплати", "order", "SO.sas_payment_method"),
-	("payment_status", "Статус оплати", "order", "SO.sas_payment_status"),
-	("advance", "Аванс, грн", "sum", "SO.sas_advance"),
-	("docs_status", "Статус документів", "order", "SO.sas_docs_status"),
-	("invoice_no", "Номер рахунку", "order", "SO.sas_invoice_no"),
-	("receipt_status", "Статус чека", "order", "SO.sas_receipt_status"),
-	("receipt_no", "Номер чека", "order", "SO.sas_receipt_no"),
-	("receipt_url", "Посилання на чек", "order", "SO.sas_receipt_url"),
-	("delivery_status", "Статус доставки", "order", "SO.sas_delivery_status"),
-	("carrier", "Перевізник", "order", "SO.sas_carrier"),
-	("ttn", "ТТН", "order", "SO.sas_ttn"),
-	("recipient_name", "ПІБ одержувача", "order", "Address / Contact замовлення (R-55)"),
-	("recipient_phone", "Телефон одержувача", "order", "Contact замовлення; 2-й спосіб зіставлення клієнта"),
-	("recipient_city", "Населений пункт", "order", "Address замовлення"),
-	("recipient_region", "Область", "order", "Address замовлення"),
-	("recipient_branch", "Відділення", "order", "Address замовлення"),
-	("supplier", "Постачальник (склад)", "row", "SOI.supplier (+ SO.sas_supplier; R-51)"),
-	("item", "Товар (артикул)", "row", "SOI.item_code"),
-	("saw_length", "Довжина пили, м", "row", "→ SOI.qty у метрах = довжина × к-сть (пили)"),
-	("qty", "Кількість", "row", "SOI.qty"),
-	("price_client", "Ціна клієнта (РРЦ)", "row", "SOI.sas_price_client"),
-	("price_client_cur", "Валюта РРЦ", "row", "SOI.sas_price_client_currency"),
-	("price_supplier", "Ціна входу (дилер)", "row", "SOI.sas_price_supplier"),
-	("price_supplier_cur", "Валюта входу", "row", "SOI.sas_price_currency"),
+	("date", "Дата", "order", "SO.transaction_date"),
+	("channel", "Рекламний канал (рк)", "order", "SO.sas_sales_source"),
+	("customer_id", "ID клієнта", "order", "SO.customer (1-й спосіб зіставлення; є лише в первинці-1)"),
+	("customer_name", "ПІБ клієнта", "order", "SO.customer (3-й спосіб зіставлення)"),
+	("item", "Товар", "row", "SOI.item_code"),
+	("saw_length", "Довжина пили", "row", "→ SOI.qty у метрах = довжина × к-сть", SAW),
+	("qty", "К-сть", "row", "SOI.qty"),
+	("price_client", "Ціна клієнт (РРЦ)", "row", "SOI.sas_price_client (валюта — з прайсу товару)"),
+	("price_supplier", "Ціна дилер", "row", "SOI.sas_price_supplier (валюта — з прайсу товару)"),
 	("rate_client", "Курс клієнта", "row", "SOI.sas_rate_client"),
 	("rate_manager", "Курс менеджера", "row", "SOI.sas_rate_manager"),
-	("delivery_amount", "Доставка, грн", "sum", "SOI.sas_delivery_amount"),
-	("amount", "Вартість, грн", "sum", "SOI.amount → SO.grand_total (сума клієнта)"),
-	("cost", "Витрати, грн", "sum", "SO.sas_cost_total + sas_cost_fixed (історія без формул)"),
-	("profit", "Прибуток, грн", "ctrl", "не записується; звірка з sas_profit"),
-	("salary_paid", "ЗП виплачено", "order", "SO.sas_salary_paid"),
-	("batch_no", "Поставка (партія)", "order", "SO.sas_batch_no (віконка)"),
-	("eur_usd", "Коефіцієнт € → $", "order", "SO.sas_eur_usd (віконка)"),
-	("reconcile_status", "Статус звірки", "order", "SO.sas_reconcile_status"),
-	("reconcile_period", "Погоджено бухгалтером", "order", "SO.sas_reconcile_period"),
-	("reconcile_date", "Дата проведення", "order", "SO.sas_reconcile_date"),
-	("source_row", "Рядок у листі «Замовлення»", "ctrl", "не записується; для діагностики і звіту незіставлених"),
+	("batch_no", "Поставка (партія)", "order", "SO.sas_batch_no", WINDOW),
+	("eur_usd", "Коефіцієнт € → $", "order", "SO.sas_eur_usd", WINDOW),
+	("delivery_amount", "Доставка", "sum", "SOI.sas_delivery_amount"),
+	("advance", "Аванс", "sum", "SO.sas_advance"),
+	("amount", "Вартість замовлення", "sum", "SOI.amount → SO.grand_total (сума клієнта)"),
+	("cost", "Витрати", "sum", "SO.sas_cost_total + sas_cost_fixed (історія без формул)"),
+	("profit", "Дохід", "ctrl", "не записується; звірка з sas_profit"),
+	("salary_paid", "Оплата з-п", "order", "SO.sas_salary_paid (о / − / −20 → розбір скриптом)"),
+	("manager", "Менеджер", "order", "SO.sas_manager"),
+	("payment_status", "Статус оплати", "order", "SO.sas_payment_status"),
+	("delivery_status", "Статус доставки", "order", "SO.sas_delivery_status"),
+	("docs", "Документи", "order", "розбір скриптом: SO.sas_buyer_type, SO.sas_fop, SO.sas_docs_status, SO.sas_payment_method (Додаток Б.6)"),
+	("receipt", "Чек", "order", "розбір скриптом: SO.sas_receipt_status / sas_receipt_no / sas_receipt_url, SO.sas_payment_method"),
+	("supplier", "Склад (постачальник)", "row", "SOI.supplier (+ SO.sas_supplier; R-51)"),
+	("carrier", "Вибір пошти", "order", "SO.sas_carrier"),
+	("recipient_phone", "Телефон", "order", "адреса доставки (текст); 2-й спосіб зіставлення клієнта"),
+	("recipient_city", "Нас. пункт", "order", "адреса доставки (текст)"),
+	("recipient_region", "Область", "order", "адреса доставки (текст)"),
+	("recipient_branch", "Відділення", "order", "адреса доставки (текст)"),
+	("recipient_name", "ПІБ отримувача", "order", "адреса доставки (текст)"),
+	("ttn", "Номер ТТН", "order", "SO.sas_ttn"),
+	("source_row", "Рядок у листі «Замовлення»", "ctrl", "не записується; діагностика і звіт незіставлених"),
 	("synced", "Синхронізовано з ERP", "sys", "пише скрипт"),
 	("result", "Результат обміну", "sys", "пише скрипт (ок / конфлікт / помилка)"),
 ]
 
-ORDER_TITLES = [c[1] for c in ORDER_COLUMNS]
+
+def columns_for(calc_type="пили"):
+	"""Колонки листа для типу розрахунку напрямку (колонки напрямку — лише там, де потрібні)."""
+	return [c for c in ORDER_COLUMNS if len(c) < 5 or calc_type in c[4]]
+
+
+ORDER_TITLES = [c[1] for c in ORDER_COLUMNS]  # усі колонки (повний набір)
 assert len(set(ORDER_TITLES)) == len(ORDER_TITLES), "заголовки колонок мають бути унікальними"
 
 
-def plan_orders_sheet(header, body):
+def titles_for(calc_type="пили"):
+	return [c[1] for c in columns_for(calc_type)]
+
+
+def plan_orders_sheet(header, body, titles=None):
 	"""Що робити з наявним листом: `create` | `ok` | `rewrite_header` | `error` (чиста функція, без запису).
 
-	`header` — перший рядок листа (або []), `body` — непорожні рядки під ним.
+	`header` — перший рядок листа (або []), `body` — непорожні рядки під ним, `titles` — очікувані заголовки.
 	"""
+	titles = titles or ORDER_TITLES
 	current = [str(h).strip() for h in header]
 	while current and not current[-1]:
 		current.pop()
 	if not current and not body:
 		return "create"
-	if current == ORDER_TITLES:
+	if current == titles:
 		return "ok"
 	if not body:
 		return "rewrite_header"  # даних немає — склад колонок ще погоджується
@@ -109,7 +117,7 @@ def _read_header_and_body(ws):
 	return values[0], body
 
 
-def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, dry_run=True):
+def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, calc_type="пили", dry_run=True):
 	"""Створює лист `замовлення_erp` із заголовками у вказаній таблиці (T5.3).
 
 	Лист без даних (немає або лише заголовки) створюється/оновлюється; лист із даними і чужими заголовками — помилка.
@@ -119,6 +127,7 @@ def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, dry_run=True):
 		dry_run = dry_run.lower() != "false"
 	if not sheet_id:
 		raise frappe.ValidationError("Вкажіть sheet_id таблиці.")
+	titles = titles_for(calc_type)
 
 	spreadsheet = _get_client().open_by_key(sheet_id)
 	try:
@@ -127,8 +136,8 @@ def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, dry_run=True):
 	except gs.exceptions.WorksheetNotFound:
 		ws, header, body = None, [], []
 
-	action = plan_orders_sheet(header, body)
-	report = {"sheet_id": sheet_id, "sheet": sheet_name, "title": spreadsheet.title, "action": action, "columns": len(ORDER_TITLES), "rows_with_data": len(body), "dry_run": dry_run}
+	action = plan_orders_sheet(header, body, titles)
+	report = {"sheet_id": sheet_id, "sheet": sheet_name, "title": spreadsheet.title, "action": action, "calc_type": calc_type, "columns": len(titles), "rows_with_data": len(body), "dry_run": dry_run}
 
 	if action == "error":
 		raise frappe.ValidationError(
@@ -137,14 +146,16 @@ def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, dry_run=True):
 	if dry_run or action == "ok":
 		print(report)
 		if dry_run:
-			print(f"DRY RUN: заголовки ({len(ORDER_TITLES)}): {ORDER_TITLES}")
+			print(f"DRY RUN: заголовки ({len(titles)}): {titles}")
 		return report
 
 	if ws is None:
-		ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=len(ORDER_TITLES))
-	elif ws.col_count < len(ORDER_TITLES):
-		ws.resize(cols=len(ORDER_TITLES))
-	ws.update(values=[ORDER_TITLES], range_name="A1")
+		ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=len(titles))
+	elif ws.col_count < len(titles):
+		ws.resize(cols=len(titles))
+	if action == "rewrite_header":
+		ws.batch_clear(["1:1"])  # лише рядок заголовка; даних у листі немає (перевірено вище)
+	ws.update(values=[titles], range_name="A1")
 	# Вигляд: заголовок жирний, закріплений рядок, ширина колонок за замовчуванням.
 	ws.freeze(rows=1)
 	ws.format("1:1", {"textFormat": {"bold": True}})
@@ -152,10 +163,12 @@ def create_orders_sheet(sheet_id, sheet_name=ORDERS_SHEET, dry_run=True):
 	return report
 
 
-def columns_markdown():
+def columns_markdown(calc_type=None):
 	"""Таблиця колонок для довідки (docs/reference/orders-sheet.md)."""
 	levels = {"order": "замовлення", "row": "позиція", "sum": "сума", "ctrl": "контроль", "sys": "службова"}
-	lines = ["| № | Колонка листа | Рівень | Куди в ERP |", "|---|---|---|---|"]
-	for n, (_, title, level, target) in enumerate(ORDER_COLUMNS, start=1):
-		lines.append(f"| {n} | {title} | {levels[level]} | {target} |")
+	lines = ["| № | Колонка листа | Рівень | Напрямки | Куди в ERP |", "|---|---|---|---|---|"]
+	for n, col in enumerate(ORDER_COLUMNS, start=1):
+		_, title, level, target = col[:4]
+		where = "лише " + ", ".join(col[4]) if len(col) > 4 else "усі"
+		lines.append(f"| {n} | {title} | {levels[level]} | {where} | {target} |")
 	return "\n".join(lines)
