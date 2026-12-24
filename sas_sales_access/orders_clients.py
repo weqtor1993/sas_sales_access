@@ -659,3 +659,137 @@ def assign_ad_clients(sheet_id, managers, prefix=AD_PREFIX, dry_run=True, _addre
 	report["dry_run"] = dry_run
 	print(dict(report))
 	return dict(report)
+
+
+def _first_token_close(query, candidate_aliases, threshold=0.85):
+	"""Перше слово запиту (прізвище) схоже на перше слово якогось імені кандидата: «Пашков Генадій» ≠ «Сергей Пашков Генадиевич»."""
+	from difflib import SequenceMatcher
+
+	q = name_tokens(query)
+	# лише назва клієнта (контактні особи — «контакт: …» — не рахуються: збіг за контактом не доводить, що це той самий клієнт)
+	return bool(q) and any(tokens and not shown.startswith("контакт:") and SequenceMatcher(None, q[0], tokens[0]).ratio() >= threshold for tokens, shown in candidate_aliases)
+
+
+def add_missing_address_clients(sheet_id, managers=None, default_channel="База", link_score=0.9, prefix=AD_PREFIX, dry_run=True):
+	"""Клієнти з листа «Замовлення», ПІБ яких немає в «адреса доставки» (рішення власника 2026-12-24).
+
+	Для кожного такого ПІБ: шукаємо в ERP (ПІБ точно / телефон з «Замовлення» → нечітко ≥ `link_score` з перевіркою прізвища);
+	знайшли — беремо ID, ні — створюємо клієнта `ad-N` з `managers` (менеджер напрямку). Далі дописуємо рядок у кінець
+	«адреса доставки» (ID, ПІБ, РК, пошта, телефон, область, місто, відділення, ПІБ отримувача — з «Замовлення»).
+	РК нового рядка — єдиний канал клієнта в ERP, інакше `default_channel`. ПІБ, у якого в «адреса доставки» вже є кілька ID,
+	не чіпається (вирішує власник). Dry-run за замовчуванням; наявні рядки не змінюються."""
+	from .brain_sheets_import import CUSTOMER_TYPE_BY_GROUP, TERRITORY
+	from .customer_assignment import set_managers
+	from .name_parser import customer_group_for
+	from .orders_convert import map_header
+	from .sheets_export import _get_client
+
+	if isinstance(dry_run, str):
+		dry_run = dry_run.lower() != "false"
+	if isinstance(managers, str):
+		managers = [m for m in re.split(r"[\s,;]+", managers) if m]
+	spreadsheet = _get_client().open_by_key(sheet_id)
+	address = spreadsheet.worksheet(ADDRESS_SHEET)
+	av = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
+	ah = [str(h).strip().lower() for h in av[0]]
+	need = ("id клієнта", "піб клієнта", "рк", "телефон", "область", "місто/село", "нп", "піб отримувача")
+	missing_cols = [k for k in need if k not in ah]
+	if missing_cols:
+		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» не знайдено колонок {missing_cols}: {av[0]}")
+	known = defaultdict(set)
+	for r in av[1:]:
+		if len(r) > 1 and str(r[1]).strip():
+			known[norm(r[1])].add(cell_id(r[0]))
+	last_row = len(av)
+
+	sv = spreadsheet.worksheet(ORDERS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+	sh = [str(h).strip().lower() for h in sv[0]]
+	index = map_header(sv[0])
+	col = {k: sh.index(k) for k in ("піб", "телефон", "піб отримувача", "нас. пункт", "область", "відділення") if k in sh}
+	carrier_i = index.get("carrier")
+
+	def get(row, key):
+		i = col.get(key)
+		return str(row[i]).strip() if i is not None and len(row) > i else ""
+
+	wanted = {}  # norm ПІБ → перший рядок «Замовлення» з цим клієнтом + лічильник
+	for row in sv[1:]:
+		if not row or not isinstance(row[0], (int, float)) or isinstance(row[0], bool) or not get(row, "піб"):
+			continue
+		key = norm(get(row, "піб"))
+		if len(known.get(key, ())) == 0:
+			item = wanted.setdefault(key, {"row": row, "n": 0, "phones": set()})
+			item["n"] += 1
+			if get(row, "телефон"):
+				item["phones"].add(get(row, "телефон"))
+
+	customers, by_name, by_phone = erp_indexes()
+	by_phone_tail = defaultdict(set)
+	for key, ids in by_phone.items():
+		by_phone_tail[key[-7:]] |= ids
+	aliases, prefix_index = build_fuzzy_index(customers)
+	ad_existing = {norm(n): c for c, n in frappe.db.sql("select name, customer_name from tabCustomer where name like %s", (f"{prefix}-%",))}
+	numbers = [int(c.rsplit("-", 1)[1]) for c in ad_existing.values() if c.rsplit("-", 1)[1].isdigit()]
+	next_n = max(numbers or [0]) + 1
+
+	decisions = []  # (n рядків, ПІБ, рішення, ID, пояснення, рядок для таблиці)
+	to_create = {}
+	for key, item in sorted(wanted.items(), key=lambda kv: -kv[1]["n"]):
+		row = item["row"]
+		name = get(row, "піб")
+		phones = sorted(item["phones"]) or [""]
+		cid, how = None, ""
+		for phone in phones:
+			status, cands = classify(name, phone, by_name, by_phone)
+			if status in ("confident", "phone_only") and len(cands) == 1:
+				cid, how = cands[0], "ПІБ збігається" if status == "confident" else "збіг лише за телефоном"
+				break
+		if not cid:
+			fz = fuzzy_candidates([(1.0, name), (0.9, get(row, "піб отримувача"))], phones[0], aliases, prefix_index, by_phone, by_phone_tail)
+			if fz and fz[0][1] >= link_score and _first_token_close(name, aliases[fz[0][0]]):
+				cid, how = fz[0][0], f"імовірно той самий: «{customers[fz[0][0]]}» ({fz[0][1]:.0%})"
+		if not cid:
+			if key in ad_existing:
+				cid, how = ad_existing[key], "уже створений ad-"
+			else:
+				cid, how = f"{prefix}-{next_n}", "створюємо нового"
+				next_n += 1
+				to_create[cid] = (name, phones[0])
+				ad_existing[key] = cid
+		decisions.append((item["n"], name, cid, how, row))
+
+	channels = defaultdict(set)
+	linked_ids = [d[2] for d in decisions if d[2] not in to_create]
+	if linked_ids:
+		for r in frappe.get_all("Customer Manager", filters={"parent": ["in", linked_ids], "ad_channel": ["is", "set"]}, fields=["parent", "ad_channel"]):
+			channels[r.parent].add(r.ad_channel)
+	new_rows = []
+	for n, name, cid, how, row in decisions:
+		found = channels.get(cid, set())
+		channel = next(iter(found)) if len(found) == 1 else default_channel
+		new_rows.append([cid, name, channel, (str(row[carrier_i]).strip() if carrier_i is not None and len(row) > carrier_i else ""),
+			get(row, "телефон"), get(row, "область"), get(row, "нас. пункт"), get(row, "відділення"), get(row, "піб отримувача"), "", "", ""])
+		print(f"{n:>3} рядків | {name} → {cid} | {how} | РК: {channel}")
+	report = {"names": len(decisions), "rows_covered": sum(d[0] for d in decisions), "to_create": len(to_create),
+		"linked": len(decisions) - len(to_create), "dry_run": dry_run}
+	if to_create and not managers and not dry_run:
+		raise frappe.ValidationError("Для нових клієнтів вкажіть managers (Надя — первинка-2, Катя — первинка-1 і вторинка).")
+
+	if not dry_run:
+		for cid, (name, phone) in to_create.items():
+			doc = frappe.get_doc({"doctype": "Customer", "customer_name": name[:140].rstrip(),
+				"customer_type": CUSTOMER_TYPE_BY_GROUP[customer_group_for(name)], "territory": TERRITORY})
+			set_managers(doc, managers)
+			doc.insert(ignore_permissions=True, set_name=cid)
+			if phone:
+				frappe.get_doc({"doctype": "Contact", "first_name": name[:140].rstrip(),
+					"links": [{"link_doctype": "Customer", "link_name": cid}],
+					"phone_nos": [{"phone": phone, "is_primary_phone": 1, "is_primary_mobile_no": 1}]}).insert(ignore_permissions=True)
+		frappe.db.commit()
+		if new_rows:
+			address.update(range_name=f"A{last_row + 1}", values=new_rows, value_input_option="RAW")
+		report["written_rows"] = len(new_rows)
+	print(report)
+	if dry_run:
+		print("DRY RUN: ERP і таблицю не змінено.")
+	return report
