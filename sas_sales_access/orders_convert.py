@@ -45,7 +45,7 @@ WELD_DATA_FROM = date(2018, 11, 8)  # з цієї дати в таблиці є 
 
 # Колонки джерела (первинка-1): ключ → можливі назви заголовка (після нормалізації). Курси — за позицією після «ціна дилер».
 SOURCE_COLUMNS = {
-	"date": ["дата"], "channel": ["рк"], "customer_id": ["id клієнта"], "item": ["товар"],
+	"date": ["дата"], "channel": ["рк"], "customer_id": ["id клієнта", "id"], "item": ["товар"],
 	"length": ["довжина пили"], "qty": ["к-сть", "кількість"], "price_dealer": ["ціна дилер", "ціна: дилер"],
 	"price_client": ["ціна клієнт", "ціна: ррц"],
 	"weld_choice": ["вибір: зварка"], "weld_price": ["ціна: зварка"],
@@ -83,6 +83,8 @@ def map_header(header):
 		index["weld_choice"] = index["sharpen_choice"] + 1
 	if "carrier" not in index and "receipt" in index and blank(index["receipt"] + 1):
 		index["carrier"] = index["receipt"] + 1
+	if "carrier" not in index and "supplier" in index and blank(index["supplier"] + 1):
+		index["carrier"] = index["supplier"] + 1  # вторинка: «вибір пошти» — безіменна колонка після «склад»
 	if "salary" not in index and "manager" in index and blank(index["manager"] - 1):
 		index["salary"] = index["manager"] - 1
 	missing = [k for k in REQUIRED if k not in index]
@@ -328,7 +330,7 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 				notes.append("замовлення розділено за ТТН/чеком/постачальником")
 			if _has_weld(src):
 				report["weld_lines"] += 1
-			elif day < WELD_DATA_FROM:
+			elif calc_type in o.SAW and day < WELD_DATA_FROM:
 				notes.append("даних про зварку немає")
 			common = {
 				"name": order_id, "date": day.strftime("%d.%m.%Y"), "channel": src["channel"],

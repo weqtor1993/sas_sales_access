@@ -694,10 +694,18 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 	address = spreadsheet.worksheet(ADDRESS_SHEET)
 	av = address.get_all_values(value_render_option="UNFORMATTED_VALUE")
 	ah = [str(h).strip().lower() for h in av[0]]
-	need = ("id клієнта", "піб клієнта", "рк", "телефон", "область", "місто/село", "нп", "піб отримувача")
-	missing_cols = [k for k in need if k not in ah]
-	if missing_cols:
-		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» не знайдено колонок {missing_cols}: {av[0]}")
+	def find(*names):
+		"""Індекс колонки «адреса доставки» за одним із можливих заголовків (без урахування пробілів навколо «/»)."""
+		flat = [re.sub(r"\s*/\s*", "/", h) for h in ah]
+		for n in names:
+			if n in flat:
+				return flat.index(n)
+		return None
+
+	acol = {"id": find("id клієнта"), "name": find("піб клієнта"), "channel": find("рк", "канал трафіку"), "carrier": find("вибір пошти"),
+		"phone": find("телефон"), "region": find("область"), "city": find("місто/село"), "branch": find("нп", "відділення"), "recipient": find("піб отримувача")}
+	if acol["id"] is None or acol["name"] is None or acol["channel"] is None:
+		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» не знайдено «ID клієнта», «ПІБ клієнта» і колонку каналу (РК / Канал трафіку): {av[0]}")
 	known = defaultdict(set)
 	for r in av[1:]:
 		if len(r) > 1 and str(r[1]).strip():
@@ -774,8 +782,13 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 	for n, name, cid, how, row in decisions:
 		found = channels.get(cid, set())
 		channel = next(iter(found)) if len(found) == 1 else default_channel
-		new_rows.append([cid, name, channel, (str(row[carrier_i]).strip() if carrier_i is not None and len(row) > carrier_i else ""),
-			get(row, "телефон"), get(row, "область"), get(row, "нас. пункт"), get(row, "відділення"), get(row, "піб отримувача"), "", "", ""])
+		values = {"id": cid, "name": name, "channel": channel, "carrier": (str(row[carrier_i]).strip() if carrier_i is not None and len(row) > carrier_i else ""),
+			"phone": get(row, "телефон"), "region": get(row, "область"), "city": get(row, "нас. пункт"), "branch": get(row, "відділення"), "recipient": get(row, "піб отримувача")}
+		line = [""] * len(av[0])
+		for key, i in acol.items():
+			if i is not None:
+				line[i] = values[key]
+		new_rows.append(line)
 		print(f"{n:>3} рядків | {name} → {cid} | {how} | РК: {channel}")
 	for n, name, _, how, _ in decisions_stub:
 		print(f"{n:>3} рядків | {name} → заглушка | {how}")
