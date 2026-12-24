@@ -48,21 +48,22 @@ WELD_DATA_FROM = date(2018, 11, 8)  # з цієї дати в таблиці є 
 
 # Колонки джерела (первинка-1): ключ → можливі назви заголовка (після нормалізації). Курси — за позицією після «ціна дилер».
 SOURCE_COLUMNS = {
-	"date": ["дата"], "channel": ["рк"], "customer_id": ["id клієнта", "id"], "item": ["товар"],
-	"length": ["довжина пили"], "qty": ["к-сть", "кількість"], "price_dealer": ["ціна дилер", "ціна: дилер"],
-	"price_client": ["ціна клієнт", "ціна: ррц"],
+	"date": ["дата"], "channel": ["рк"], "customer_id": ["id клієнта", "id"], "customer_name": ["контрагент"], "item": ["товар", "артикул"],
+	"batch": ["поставка"], "price_usd": ["ціна вх $"],
+	"length": ["довжина пили"], "qty": ["к-сть", "кількість"], "price_dealer": ["ціна дилер", "ціна: дилер", "ціна вх"],
+	"price_client": ["ціна клієнт", "ціна: ррц", "ціна вих"],
 	"weld_choice": ["вибір: зварка"], "weld_price": ["ціна: зварка"],
-	"sharpen_choice": ["вибір: заточка"], "sharpen_price": ["ціна: затока", "ціна: заточка"], "delivery": ["доставка"], "advance": ["аванс"],
-	"amount": ["вартість замовлення", "вартість"], "cost": ["витрати"], "profit": ["дохід", "прибуток"], "salary": ["оплата з-п"],
+	"sharpen_choice": ["вибір: заточка"], "sharpen_price": ["ціна: затока", "ціна: заточка"], "delivery": ["доставка"], "advance": ["аванс", "передоплата"],
+	"amount": ["вартість замовлення", "вартість", "виручка"], "cost": ["витрати"], "profit": ["дохід", "прибуток"], "salary": ["оплата з-п"],
 	"manager": ["менеджер"], "payment_status": ["статус оплати"], "delivery_status": ["статус доставки"],
-	"docs": ["документи"], "receipt": ["чек"], "supplier": ["склад"], "carrier": ["вибір пошти", "вибрі пошти"],
+	"docs": ["документи", "статус док-ти"], "receipt": ["чек"], "supplier": ["склад"], "carrier": ["вибір пошти", "вибрі пошти"],
 	"ttn": ["номер ттн", "ттн", "накладна доставки"],
 }
-REQUIRED = ("date", "customer_id", "item", "qty", "amount", "cost", "profit")  # «склад» (постачальник) є не в усіх таблицях (немає в П2)
+REQUIRED = ("date", "item", "qty", "amount", "cost", "profit")  # + «id клієнта» або «контрагент» (клієнт за назвою)  # «склад» (постачальник) є не в усіх таблицях (немає в П2)
 SHARPEN_ITEMS = {"заточка": "Заточка", "перепрофілювання": "Перепрофілювання"}
 
 # Поля замовлення, значення яких мають збігатися на всіх його рядках (інакше — конфлікт у звіті).
-ORDER_LEVEL = ("channel", "manager", "payment_status", "delivery_status", "docs", "receipt", "supplier", "carrier", "ttn", "salary")
+ORDER_LEVEL = ("channel", "manager", "batch", "payment_status", "delivery_status", "docs", "receipt", "supplier", "carrier", "ttn", "salary")
 
 
 def _norm(text):
@@ -91,9 +92,13 @@ def map_header(header):
 	if "salary" not in index and "manager" in index and blank(index["manager"] - 1):
 		index["salary"] = index["manager"] - 1
 	missing = [k for k in REQUIRED if k not in index]
+	if "customer_id" not in index and "customer_name" not in index:
+		missing.append("customer_id")
 	if missing:
 		raise frappe.ValidationError(f"У листі «{SOURCE_SHEET}» не знайдено колонки: {missing}. Заголовок: {header}")
-	if "price_dealer" in index:  # курси — дві колонки після останньої з цін (П1: «ціна дилер»; П2: «ррц» стоїть після дилера)
+	if "price_usd" in index and index["price_usd"] + 2 < len(header):  # віконка: курси — дві колонки після «ціна вх $»
+		index["rate_client"], index["rate_manager"] = index["price_usd"] + 1, index["price_usd"] + 2
+	elif "price_dealer" in index:  # курси — дві колонки після останньої з цін (П1: «ціна дилер»; П2: «ррц» стоїть після дилера)
 		last = max(index["price_dealer"], index.get("price_client", 0))
 		if last + 2 < len(header):
 			index["rate_client"], index["rate_manager"] = last + 1, last + 2
@@ -153,7 +158,8 @@ def parse_source_row(row, index):
 
 	return {
 		"date_raw": cell("date"), "date": to_date(cell("date")),
-		"channel": _text(cell("channel")), "customer_id": _text(cell("customer_id")), "item": _text(cell("item")),
+		"channel": _text(cell("channel")), "customer_id": _text(cell("customer_id")), "customer_name": _text(cell("customer_name")), "item": _text(cell("item")),
+		"batch": _text(cell("batch")), "price_usd": to_number(cell("price_usd")),
 		"length": to_number(cell("length")), "qty": to_number(cell("qty")),
 		"price_client": _price(cell("price_client")), "price_dealer": _price(cell("price_dealer")),
 		"rate_client": to_number(cell("rate_client")), "rate_manager": to_number(cell("rate_manager")),
@@ -171,6 +177,14 @@ def _price(value):
 	"""Ціна за одиницю (євро з прайсу): число > 0; «знято», «зміна прайсу», «внести вручну», #REF!, 0 → None (не вигадуємо)."""
 	number = to_number(value)
 	return number if number and number > 0 else None
+
+
+def _eur_usd(src):
+	"""Коефіцієнт € → $ віконки: ціна вх $ / (ціна вх € × к-сть), як у формулі таблиці (k партії 1,12 / 1,17 / 1,18 / 1,2)."""
+	eur, usd, qty = src.get("price_dealer"), src.get("price_usd"), src.get("qty")
+	if eur and usd and qty:
+		return round(usd / (eur * qty), 2)
+	return None
 
 
 def has_money(src):
@@ -221,7 +235,7 @@ def _has_weld(src):
 	return bool(src["weld_choice"]) or bool(src["weld_price"])
 
 
-SPLIT_FIELDS = ("ttn", "receipt", "supplier")
+SPLIT_FIELDS = ("ttn", "receipt", "supplier", "batch")  # різні партії (віконка) — різні замовлення
 
 
 def _split_value(src, key):
@@ -276,7 +290,7 @@ def resolve_channel(src, erp_channels, report, default_channel=None):
 		report["channel_unresolved"] += 1
 
 
-def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", erp_channels=None, default_channel=None):
+def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", erp_channels=None, default_channel=None, default_supplier=None):
 	"""Рядки джерела (словники з `parse_source_row`) → (рядки листа обміну, звіт). Чиста функція, без запису."""
 	titles = o.titles_for(calc_type)
 	report = defaultdict(int)
@@ -288,6 +302,8 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 			if has_money(src):
 				report["rows_without_date_with_money"] += 1
 			continue
+		if default_supplier and not src["supplier"]:
+			src["supplier"] = default_supplier
 		resolve_channel(src, erp_channels, report, default_channel)
 		customer = src["customer_id"]
 		unknown = (not customer) or _norm(customer) == "невідомо"
@@ -344,6 +360,7 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 				"name": order_id, "date": day.strftime("%d.%m.%Y"), "channel": src["channel"],
 				"customer_id": unknown_customer if (not src["customer_id"] or _norm(src["customer_id"]) == "невідомо") else src["customer_id"],
 				"rate_client": src["rate_client"], "rate_manager": src["rate_manager"],
+					"batch_no": src["batch"], "eur_usd": _eur_usd(src),
 				"salary_paid": src["salary"], "manager": src["manager"], "payment_status": src["payment_status"],
 				"delivery_status": src["delivery_status"], "docs": src["docs"], "receipt": src["receipt"],
 				"supplier": src["supplier"], "carrier": src["carrier"], "ttn": src["ttn"],
@@ -384,6 +401,42 @@ def get_erp_channels(parsed):
 	return {k: sorted(v) for k, v in result.items()}
 
 
+def resolve_customers_by_name(spreadsheet, parsed):
+	"""Клієнт за назвою («контрагент») → ID: «адреса доставки» (ПІБ клієнта точно, один ID) → ERP (назва точно, один клієнт);
+	інакше ID порожній (конвертер поставить заглушку «Невідомо»). Повертає звіт."""
+	from collections import Counter
+
+	from .orders_clients import ADDRESS_SHEET, cell_id, erp_indexes, norm
+
+	values = spreadsheet.worksheet(ADDRESS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
+	header = [str(h).strip().lower() for h in values[0]]
+	i_id, i_name = header.index("id клієнта"), header.index("піб клієнта")
+	by_address = defaultdict(set)
+	for row in values[1:]:
+		if len(row) > i_name and str(row[i_name]).strip() and cell_id(row[i_id]):
+			by_address[norm(row[i_name])].add(cell_id(row[i_id]))
+	customers, by_name, _ = erp_indexes()
+	result, stat, unmatched = {}, Counter(), Counter()
+	for _, src in parsed:
+		name = src["customer_name"]
+		if not name:
+			continue
+		key = norm(name)
+		if key not in result:
+			ids = by_address.get(key, set())
+			if len(ids) == 1 and next(iter(ids)) in customers:
+				result[key] = next(iter(ids))
+			elif len(by_name.get(key, ())) == 1:
+				result[key] = next(iter(by_name[key]))
+				stat["by_erp_name"] += 1
+			else:
+				result[key] = ""
+		src["customer_id"] = result[key]
+		if not result[key]:
+			unmatched[name] += 1
+	return {"customers_by_name_unmatched_rows": sum(unmatched.values()), "customers_by_name_unmatched": dict(unmatched.most_common(15)), **stat}
+
+
 def get_unknown_customer():
 	"""ID клієнта-заглушки «Невідомо» в ERP."""
 	name = frappe.db.get_value("Customer", {"customer_name": UNKNOWN_CUSTOMER_NAME}, "name")
@@ -393,7 +446,7 @@ def get_unknown_customer():
 
 
 def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type="пили", dry_run=True,
-		source_sheet=SOURCE_SHEET, target_sheet=o.ORDERS_SHEET, default_channel=None):
+		source_sheet=SOURCE_SHEET, target_sheet=o.ORDERS_SHEET, default_channel=None, default_supplier=None):
 	"""Читає лист «Замовлення» (тільки читання) і готує рядки для `замовлення_erp` (T5.3б).
 
 	`limit`/`offset` — скільки рядків джерела взяти і з якого пропустити (тест на перших N). Запис — лише у порожній лист обміну."""
@@ -410,12 +463,15 @@ def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type=
 	data = [(n, r) for n, r in enumerate(values[1:], start=2) if any(str(c).strip() for c in r)]
 	data = data[offset: offset + limit if limit else None]
 	parsed = [(n, parse_source_row(r, index)) for n, r in data]
-	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type, erp_channels=get_erp_channels(parsed), default_channel=default_channel)
+	if "customer_id" not in index:  # віконка: у «Замовлення» лише назва клієнта («контрагент») — ID з «адреса доставки»
+		report_names = resolve_customers_by_name(spreadsheet, parsed)
+	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type, erp_channels=get_erp_channels(parsed), default_channel=default_channel, default_supplier=default_supplier)
 	ids = {r["customer_id"] for _, r in parsed if r["customer_id"] and _norm(r["customer_id"]) != "невідомо"}
 	existing = set(frappe.get_all("Customer", filters={"name": ["in", list(ids)]}, pluck="name")) if ids else set()
 	report["customers_missing_in_erp"] = sorted(ids - existing)[:30]
 	report["customers_missing_count"] = len(ids - existing)
 	report["no_supplier_column"] = "supplier" not in index
+	report.update(report_names if "customer_id" not in index else {})
 	report.update({"sheet": spreadsheet.title, "source_rows_read": len(data), "offset": offset, "limit": limit, "dry_run": dry_run})
 
 	if not dry_run:
