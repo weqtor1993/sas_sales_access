@@ -149,4 +149,11 @@ RECEIPT_STATUSES = [RECEIPT_NOT_NEEDED, RECEIPT_REQUIRED, RECEIPT_DEFERRED, RECE
 CARRIER_NP = "Нова пошта"
 CARRIER_UP = "Укрпошта"
 CARRIER_PICKUP = "Самовивіз"
-CARRIERS = [CARRIER_NP, CARRIER_UP, CARRIER_PICKUP]
+CARRIER_INTIME = "Інтайм"  # рішення власника 2026-12-24: окремий перевізник, як Нова пошта (адреси доставки, T5.3г)
+CARRIERS = [CARRIER_NP, CARRIER_UP, CARRIER_INTIME, CARRIER_PICKUP]
+
+# Спосіб доставки адреси (T5.3г, рішення власника 2026-12-24)
+DELIVERY_BRANCH = "відділення-відділення"
+DELIVERY_ADDRESS = "відділення-адреса"
+DELIVERY_POSTOMAT = "відділення-поштомат"
+DELIVERY_METHODS = [DELIVERY_BRANCH, DELIVERY_ADDRESS, DELIVERY_POSTOMAT]

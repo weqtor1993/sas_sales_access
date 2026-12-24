@@ -325,6 +325,8 @@ def review_remaining(sheet_id, placeholder="ЗАПОВНИТИ", dry_run=True):
 	values = spreadsheet.worksheet(ADDRESS_SHEET).get_all_values(value_render_option="UNFORMATTED_VALUE")
 	header = [str(h).strip().lower() for h in values[0]]
 	col = {k: header.index(k) for k in ("id клієнта", "піб клієнта", "телефон", "місто / село", "піб отримувача") if k in header}
+	if "місто / село" not in col and "населений пункт" in header:  # єдина назва колонки після address_normalize
+		col["місто / село"] = header.index("населений пункт")
 	customers, by_name, by_phone = erp_indexes()
 	by_phone_tail = defaultdict(set)
 	for key, ids in by_phone.items():
@@ -703,7 +705,7 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 		return None
 
 	acol = {"id": find("id клієнта"), "name": find("піб клієнта"), "channel": find("рк", "канал трафіку"), "carrier": find("вибір пошти"),
-		"phone": find("телефон"), "region": find("область"), "city": find("місто/село"), "branch": find("нп", "відділення"), "recipient": find("піб отримувача")}
+		"phone": find("телефон"), "region": find("область"), "city": find("місто/село", "населений пункт", "місто / село"), "branch": find("нп", "відділення"), "recipient": find("піб отримувача")}
 	if acol["id"] is None or acol["name"] is None or acol["channel"] is None:
 		raise frappe.ValidationError(f"У листі «{ADDRESS_SHEET}» не знайдено «ID клієнта», «ПІБ клієнта» і колонку каналу (РК / Канал трафіку): {av[0]}")
 	known = defaultdict(set)

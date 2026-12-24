@@ -8,6 +8,7 @@ import json
 
 import frappe
 
+from . import dictionaries
 from .customer_assignment import RESTRICTED_ROLE
 from .dictionaries import (
     CLIENT_TYPE_VALUES,
@@ -51,6 +52,7 @@ def after_install():
     ensure_roles()
     ensure_customer_base()
     ensure_contact_base()
+    ensure_address_base()
     ensure_customer_manager_base()
     ensure_personal_sync_settings()
     ensure_price_base()
@@ -62,6 +64,7 @@ def after_migrate():
     ensure_customer_base()
     ensure_customer_overview_order()
     ensure_contact_base()
+    ensure_address_base()
     ensure_customer_manager_base()
     ensure_spheres()
     ensure_customer_groups()
@@ -539,6 +542,32 @@ def ensure_contact_base():
 
     create_custom_fields({"Contact": CONTACT_CUSTOM_FIELDS}, ignore_validate=True)
     frappe.clear_cache(doctype="Contact")
+
+
+# Адреса доставки клієнта (TZ-07 T5.3г, рішення власника 2026-12-24): стандартний Address (Shipping) + власні поля доставки.
+ADDRESS_CUSTOM_FIELDS = [
+    {"fieldname": "sas_carrier", "label": "Перевізник", "fieldtype": "Select", "options": "\n" + "\n".join(dictionaries.CARRIERS),
+     "insert_after": "address_type", "in_list_view": 0},
+    {"fieldname": "sas_delivery_method", "label": "Спосіб доставки", "fieldtype": "Select",
+     "options": "\n" + "\n".join(dictionaries.DELIVERY_METHODS), "insert_after": "sas_carrier"},
+    {"fieldname": "sas_branch_number", "label": "Номер відділення / поштомата", "fieldtype": "Data", "insert_after": "sas_delivery_method"},
+    {"fieldname": "sas_recipient", "label": "Одержувач за замовчуванням", "fieldtype": "Link", "options": "Contact", "insert_after": "sas_branch_number"},
+    {"fieldname": "sas_check_note", "label": "Примітка до перевірки адреси", "fieldtype": "Small Text", "insert_after": "sas_recipient"},
+    {"fieldname": "sas_source_key", "label": "Ключ імпорту", "fieldtype": "Data", "insert_after": "sas_check_note", "hidden": 1, "read_only": 1,
+     "no_copy": 1},
+]
+
+
+def ensure_address_base():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields({"Address": ADDRESS_CUSTOM_FIELDS}, ignore_validate=True)
+    # create_custom_fields не оновлює вже створені поля: синхронізуємо список перевізників (додано «Інтайм»).
+    cf = "Address-sas_carrier"
+    wanted = ADDRESS_CUSTOM_FIELDS[0]["options"]
+    if frappe.db.exists("Custom Field", cf) and frappe.db.get_value("Custom Field", cf, "options") != wanted:
+        frappe.db.set_value("Custom Field", cf, "options", wanted)
+    frappe.clear_cache(doctype="Address")
 
 
 ACCOUNTANT_ROLE = "SAS Accountant"
