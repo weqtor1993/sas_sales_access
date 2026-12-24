@@ -45,14 +45,17 @@ WELD_DATA_FROM = date(2018, 11, 8)  # з цієї дати в таблиці є 
 # Колонки джерела (первинка-1): ключ → можливі назви заголовка (після нормалізації). Курси — за позицією після «ціна дилер».
 SOURCE_COLUMNS = {
 	"date": ["дата"], "channel": ["рк"], "customer_id": ["id клієнта"], "item": ["товар"],
-	"length": ["довжина пили"], "qty": ["к-сть"], "price_dealer": ["ціна дилер"],
-	"weld_choice": ["вибір: зварка"], "weld_price": ["ціна: зварка"], "delivery": ["доставка"], "advance": ["аванс"],
-	"amount": ["вартість замовлення"], "cost": ["витрати"], "profit": ["дохід"], "salary": ["оплата з-п"],
+	"length": ["довжина пили"], "qty": ["к-сть", "кількість"], "price_dealer": ["ціна дилер", "ціна: дилер"],
+	"price_client": ["ціна клієнт", "ціна: ррц"],
+	"weld_choice": ["вибір: зварка"], "weld_price": ["ціна: зварка"],
+	"sharpen_choice": ["вибір: заточка"], "sharpen_price": ["ціна: затока", "ціна: заточка"], "delivery": ["доставка"], "advance": ["аванс"],
+	"amount": ["вартість замовлення", "вартість"], "cost": ["витрати"], "profit": ["дохід", "прибуток"], "salary": ["оплата з-п"],
 	"manager": ["менеджер"], "payment_status": ["статус оплати"], "delivery_status": ["статус доставки"],
 	"docs": ["документи"], "receipt": ["чек"], "supplier": ["склад"], "carrier": ["вибір пошти", "вибрі пошти"],
-	"ttn": ["номер ттн", "ттн"],
+	"ttn": ["номер ттн", "ттн", "накладна доставки"],
 }
-REQUIRED = ("date", "customer_id", "item", "qty", "amount", "cost", "profit", "supplier")
+REQUIRED = ("date", "customer_id", "item", "qty", "amount", "cost", "profit")  # «склад» (постачальник) є не в усіх таблицях (немає в П2)
+SHARPEN_ITEMS = {"заточка": "Заточка", "перепрофілювання": "Перепрофілювання"}
 
 # Поля замовлення, значення яких мають збігатися на всіх його рядках (інакше — конфлікт у звіті).
 ORDER_LEVEL = ("channel", "manager", "payment_status", "delivery_status", "docs", "receipt", "supplier", "carrier", "ttn", "salary")
@@ -71,12 +74,23 @@ def map_header(header):
 			if alias in names:
 				index[key] = names.index(alias)
 				break
-	# «ціна клієнт» / «ціна дилер» мають перенос рядка в назві; у нормалізованому вигляді «ціна дилер».
+	# Безіменні колонки профілю (за позицією): П2 — «вибір: зварка» після «вибір: заточка», «вибір пошти» після «чек»,
+	# «оплата з-п» перед «менеджер».
+	def blank(i):
+		return 0 <= i < len(names) and names[i] in ("", "none")
+	if "weld_choice" not in index and "sharpen_choice" in index and blank(index["sharpen_choice"] + 1):
+		index["weld_choice"] = index["sharpen_choice"] + 1
+	if "carrier" not in index and "receipt" in index and blank(index["receipt"] + 1):
+		index["carrier"] = index["receipt"] + 1
+	if "salary" not in index and "manager" in index and blank(index["manager"] - 1):
+		index["salary"] = index["manager"] - 1
 	missing = [k for k in REQUIRED if k not in index]
 	if missing:
 		raise frappe.ValidationError(f"У листі «{SOURCE_SHEET}» не знайдено колонки: {missing}. Заголовок: {header}")
-	if "price_dealer" in index and index["price_dealer"] + 2 < len(header):
-		index["rate_client"], index["rate_manager"] = index["price_dealer"] + 1, index["price_dealer"] + 2
+	if "price_dealer" in index:  # курси — дві колонки після останньої з цін (П1: «ціна дилер»; П2: «ррц» стоїть після дилера)
+		last = max(index["price_dealer"], index.get("price_client", 0))
+		if last + 2 < len(header):
+			index["rate_client"], index["rate_manager"] = last + 1, last + 2
 	return index
 
 
@@ -132,6 +146,7 @@ def parse_source_row(row, index):
 		"length": to_number(cell("length")), "qty": to_number(cell("qty")),
 		"rate_client": to_number(cell("rate_client")), "rate_manager": to_number(cell("rate_manager")),
 		"weld_choice": str(cell("weld_choice")).strip().upper() == "TRUE", "weld_price": to_number(cell("weld_price")),
+		"sharpen_choice": _text(cell("sharpen_choice")), "sharpen_price": to_number(cell("sharpen_price")),
 		"delivery": to_number(cell("delivery")), "advance": to_number(cell("advance")),
 		"amount": to_number(cell("amount")), "cost": to_number(cell("cost")), "profit": to_number(cell("profit")),
 		"salary": _text(cell("salary")), "manager": _text(cell("manager")), "payment_status": _text(cell("payment_status")),
@@ -173,6 +188,15 @@ def split_money(src):
 			notes.append("зварку обмежено сумою замовлення")
 			weld = max(amount, 0.0)
 	return _money(amount), _money(erp_cost), _money(weld), notes
+
+
+def sharpen_line(src, room):
+	"""Заточка/перепрофілювання (П2) → (товар, сума) або None; сума обмежена `room` (що лишилось від вартості після зварки)."""
+	choice, price = src.get("sharpen_choice") or "", src.get("sharpen_price") or 0.0
+	if not choice and not price:
+		return None
+	item = next((v for k, v in SHARPEN_ITEMS.items() if k in choice.lower()), "Заточка")
+	return item, _money(min(price, max(room, 0.0)))
 
 
 def _has_weld(src):
@@ -249,6 +273,10 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 				report["conflicts"].append((order_id, key, sorted(values)[:4]))
 		for src, n in items:
 			amount, cost, weld, notes = split_money(src)
+			sharpen = sharpen_line(src, amount - weld)
+			sharpen_sum = sharpen[1] if sharpen else 0.0
+			if sharpen and sharpen[1] < (src.get("sharpen_price") or 0.0):
+				notes.append("заточку обмежено сумою замовлення")
 			if day.year < 2000 or day.year > date.today().year + 1:
 				notes.append("перевірити дату (рік)")
 			if src["customer_id"] == "" or _norm(src["customer_id"]) == "невідомо":
@@ -274,10 +302,13 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 				"supplier": src["supplier"], "carrier": src["carrier"], "ttn": src["ttn"],
 			}
 			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"], advance=src["advance"],  # аванс лише в рядку пили, зварка його не дублює
-				amount=_money(amount - weld), cost=cost, profit=_money(amount - weld - cost), result="конвертація: " + "; ".join(notes) if notes else "")
+				amount=_money(amount - weld - sharpen_sum), cost=cost, profit=_money(amount - weld - sharpen_sum - cost), result="конвертація: " + "; ".join(notes) if notes else "")
 			out.append(saw)
 			if _has_weld(src):
 				out.append(dict(common, item=WELD_ITEM, qty=qty, amount=weld, cost=0.0, profit=weld, result=""))
+			if sharpen:
+				report["sharpen_lines"] += 1
+				out.append(dict(common, item=sharpen[0], qty=qty, amount=sharpen[1], cost=0.0, profit=sharpen[1], result=""))
 			report["source_rows"] += 1
 			report["sum_amount"] += amount
 			report["sum_cost"] += cost
@@ -320,6 +351,11 @@ def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type=
 	data = data[offset: offset + limit if limit else None]
 	parsed = [(n, parse_source_row(r, index)) for n, r in data]
 	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type)
+	ids = {r["customer_id"] for _, r in parsed if r["customer_id"] and _norm(r["customer_id"]) != "невідомо"}
+	existing = set(frappe.get_all("Customer", filters={"name": ["in", list(ids)]}, pluck="name")) if ids else set()
+	report["customers_missing_in_erp"] = sorted(ids - existing)[:30]
+	report["customers_missing_count"] = len(ids - existing)
+	report["no_supplier_column"] = "supplier" not in index
 	report.update({"sheet": spreadsheet.title, "source_rows_read": len(data), "offset": offset, "limit": limit, "dry_run": dry_run})
 
 	if not dry_run:
