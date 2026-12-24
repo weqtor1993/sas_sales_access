@@ -268,12 +268,12 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 			common = {
 				"name": order_id, "date": day.strftime("%d.%m.%Y"), "channel": src["channel"],
 				"customer_id": unknown_customer if (not src["customer_id"] or _norm(src["customer_id"]) == "невідомо") else src["customer_id"],
-				"rate_client": src["rate_client"], "rate_manager": src["rate_manager"], "advance": src["advance"],
+				"rate_client": src["rate_client"], "rate_manager": src["rate_manager"],
 				"salary_paid": src["salary"], "manager": src["manager"], "payment_status": src["payment_status"],
 				"delivery_status": src["delivery_status"], "docs": src["docs"], "receipt": src["receipt"],
 				"supplier": src["supplier"], "carrier": src["carrier"], "ttn": src["ttn"],
 			}
-			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"],
+			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"], advance=src["advance"],  # аванс лише в рядку пили, зварка його не дублює
 				amount=_money(amount - weld), cost=cost, profit=_money(amount - weld - cost), result="конвертація: " + "; ".join(notes) if notes else "")
 			out.append(saw)
 			if _has_weld(src):
@@ -281,6 +281,8 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 			report["source_rows"] += 1
 			report["sum_amount"] += amount
 			report["sum_cost"] += cost
+			report["sum_advance"] += src["advance"] or 0.0
+			report["advance_orders_rows"] += 1 if src["advance"] else 0
 			report["sum_profit"] += amount - cost
 			report["sum_profit_source"] += src["profit"] if src["profit"] is not None else (amount - (src["cost"] or 0))
 			if notes:
