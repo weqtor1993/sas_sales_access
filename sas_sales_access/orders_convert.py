@@ -234,7 +234,26 @@ def split_group(group):
 	return [o_["items"] for o_ in orders]
 
 
-def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
+CHANNEL_PLACEHOLDERS = ("", "заповнити")  # у таблицях канал не заповнений — беремо канал клієнта з ERP
+
+
+def resolve_channel(src, erp_channels, report):
+	"""Рекламний канал замовлення: значення таблиці; «заповнити»/порожньо → єдиний канал клієнта в ERP (Customer Manager).
+
+	Кілька різних каналів у клієнта або жодного — не вгадуємо: лишається як у таблиці, у звіт."""
+	if _norm(src["channel"]) not in CHANNEL_PLACEHOLDERS or not erp_channels:
+		return
+	found = erp_channels.get(src["customer_id"], [])
+	if len(found) == 1:
+		src["channel"] = found[0]
+		report["channel_from_erp"] += 1
+	elif found:
+		report["channel_ambiguous"] += 1
+	else:
+		report["channel_unresolved"] += 1
+
+
+def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", erp_channels=None):
 	"""Рядки джерела (словники з `parse_source_row`) → (рядки листа обміну, звіт). Чиста функція, без запису."""
 	titles = o.titles_for(calc_type)
 	report = defaultdict(int)
@@ -246,6 +265,7 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 			if has_money(src):
 				report["rows_without_date_with_money"] += 1
 			continue
+		resolve_channel(src, erp_channels, report)
 		customer = src["customer_id"]
 		unknown = (not customer) or _norm(customer) == "невідомо"
 		if unknown:
@@ -324,6 +344,16 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили"):
 	return sheet_rows, dict(report), titles
 
 
+def get_erp_channels(parsed):
+	"""ID клієнта → відсортований список різних рекламних каналів у `Customer Manager` (персональні рядки менеджерів)."""
+	ids = list({r["customer_id"] for _, r in parsed if r["customer_id"]})
+	result = defaultdict(set)
+	for i in range(0, len(ids), 1000):
+		for row in frappe.get_all("Customer Manager", filters={"parent": ["in", ids[i:i + 1000]], "ad_channel": ["is", "set"]}, fields=["parent", "ad_channel"]):
+			result[row.parent].add(row.ad_channel)
+	return {k: sorted(v) for k, v in result.items()}
+
+
 def get_unknown_customer():
 	"""ID клієнта-заглушки «Невідомо» в ERP."""
 	name = frappe.db.get_value("Customer", {"customer_name": UNKNOWN_CUSTOMER_NAME}, "name")
@@ -350,7 +380,7 @@ def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type=
 	data = [(n, r) for n, r in enumerate(values[1:], start=2) if any(str(c).strip() for c in r)]
 	data = data[offset: offset + limit if limit else None]
 	parsed = [(n, parse_source_row(r, index)) for n, r in data]
-	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type)
+	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type, erp_channels=get_erp_channels(parsed))
 	ids = {r["customer_id"] for _, r in parsed if r["customer_id"] and _norm(r["customer_id"]) != "невідомо"}
 	existing = set(frappe.get_all("Customer", filters={"name": ["in", list(ids)]}, pluck="name")) if ids else set()
 	report["customers_missing_in_erp"] = sorted(ids - existing)[:30]
