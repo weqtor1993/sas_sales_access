@@ -39,6 +39,7 @@ from . import orders_sync as o
 
 SOURCE_SHEET = "Замовлення"
 WELD_ITEM = "Спайка звичайна"
+UNSPECIFIED_ITEM = "Інше"  # рядок без назви товару (рішення власника 2026-12-24); в ERP — товар `інше`
 UNKNOWN_CUSTOMER_NAME = "Невідомо"
 WELD_DATA_FROM = date(2018, 11, 8)  # з цієї дати в таблиці є ціна зварки
 
@@ -313,6 +314,10 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 				notes.append("перевірити дату (рік)")
 			if src["customer_id"] == "" or _norm(src["customer_id"]) == "невідомо":
 				notes.append("клієнт невідомий → заглушка")
+			if not src["item"]:
+				src["item"] = UNSPECIFIED_ITEM
+				notes.append("товар не вказано → Інше")
+				report["rows_item_unspecified"] += 1
 			qty = src["qty"]
 			if not qty:
 				qty = 1.0
