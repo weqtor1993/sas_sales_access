@@ -670,14 +670,16 @@ def _first_token_close(query, candidate_aliases, threshold=0.85):
 	return bool(q) and any(tokens and not shown.startswith("контакт:") and SequenceMatcher(None, q[0], tokens[0]).ratio() >= threshold for tokens, shown in candidate_aliases)
 
 
-def add_missing_address_clients(sheet_id, managers=None, default_channel="База", link_score=0.9, prefix=AD_PREFIX, dry_run=True):
+def add_missing_address_clients(sheet_id, managers=None, default_channel="База", link_score=0.9, prefix=AD_PREFIX, require_phone=True, dry_run=True):
 	"""Клієнти з листа «Замовлення», ПІБ яких немає в «адреса доставки» (рішення власника 2026-12-24).
 
 	Для кожного такого ПІБ: шукаємо в ERP (ПІБ точно / телефон з «Замовлення» → нечітко ≥ `link_score` з перевіркою прізвища);
 	знайшли — беремо ID, ні — створюємо клієнта `ad-N` з `managers` (менеджер напрямку). Далі дописуємо рядок у кінець
 	«адреса доставки» (ID, ПІБ, РК, пошта, телефон, область, місто, відділення, ПІБ отримувача — з «Замовлення»).
 	РК нового рядка — єдиний канал клієнта в ERP, інакше `default_channel`. ПІБ, у якого в «адреса доставки» вже є кілька ID,
-	не чіпається (вирішує власник). Dry-run за замовчуванням; наявні рядки не змінюються."""
+	не чіпається (вирішує власник). **`require_phone=True` (рішення власника 2026-12-24):** клієнт без телефону в «Замовлення»
+	не створюється і нечітко не зіставляється — з ERP береться лише точний збіг ПІБ; решта в «адреса доставки» не потрапляє,
+	і «Замовлення»/конвертер ставлять клієнта-заглушку «Невідомо». Dry-run за замовчуванням; наявні рядки не змінюються."""
 	from .brain_sheets_import import CUSTOMER_TYPE_BY_GROUP, TERRITORY
 	from .customer_assignment import set_managers
 	from .name_parser import customer_group_for
@@ -744,6 +746,9 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 			if status in ("confident", "phone_only") and len(cands) == 1:
 				cid, how = cands[0], "ПІБ збігається" if status == "confident" else "збіг лише за телефоном"
 				break
+		if not cid and require_phone and not item["phones"]:
+			decisions.append((item["n"], name, None, "без телефону → заглушка «Невідомо»", row))
+			continue
 		if not cid:
 			fz = fuzzy_candidates([(1.0, name), (0.9, get(row, "піб отримувача"))], phones[0], aliases, prefix_index, by_phone, by_phone_tail)
 			if fz and fz[0][1] >= link_score and _first_token_close(name, aliases[fz[0][0]]):
@@ -759,6 +764,8 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 		decisions.append((item["n"], name, cid, how, row))
 
 	channels = defaultdict(set)
+	decisions_stub = [d for d in decisions if d[2] is None]
+	decisions = [d for d in decisions if d[2] is not None]
 	linked_ids = [d[2] for d in decisions if d[2] not in to_create]
 	if linked_ids:
 		for r in frappe.get_all("Customer Manager", filters={"parent": ["in", linked_ids], "ad_channel": ["is", "set"]}, fields=["parent", "ad_channel"]):
@@ -770,7 +777,9 @@ def add_missing_address_clients(sheet_id, managers=None, default_channel="Баз
 		new_rows.append([cid, name, channel, (str(row[carrier_i]).strip() if carrier_i is not None and len(row) > carrier_i else ""),
 			get(row, "телефон"), get(row, "область"), get(row, "нас. пункт"), get(row, "відділення"), get(row, "піб отримувача"), "", "", ""])
 		print(f"{n:>3} рядків | {name} → {cid} | {how} | РК: {channel}")
-	report = {"names": len(decisions), "rows_covered": sum(d[0] for d in decisions), "to_create": len(to_create),
+	for n, name, _, how, _ in decisions_stub:
+		print(f"{n:>3} рядків | {name} → заглушка | {how}")
+	report = {"names": len(decisions), "stub_names": len(decisions_stub), "stub_rows": sum(d[0] for d in decisions_stub), "rows_covered": sum(d[0] for d in decisions), "to_create": len(to_create),
 		"linked": len(decisions) - len(to_create), "dry_run": dry_run}
 	if to_create and not managers and not dry_run:
 		raise frappe.ValidationError("Для нових клієнтів вкажіть managers (Надя — первинка-2, Катя — первинка-1 і вторинка).")

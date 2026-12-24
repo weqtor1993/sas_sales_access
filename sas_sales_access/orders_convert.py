@@ -237,23 +237,26 @@ def split_group(group):
 CHANNEL_PLACEHOLDERS = ("", "заповнити")  # у таблицях канал не заповнений — беремо канал клієнта з ERP
 
 
-def resolve_channel(src, erp_channels, report):
+def resolve_channel(src, erp_channels, report, default_channel=None):
 	"""Рекламний канал замовлення: значення таблиці; «заповнити»/порожньо → єдиний канал клієнта в ERP (Customer Manager).
 
 	Кілька різних каналів у клієнта або жодного — не вгадуємо: лишається як у таблиці, у звіт."""
-	if _norm(src["channel"]) not in CHANNEL_PLACEHOLDERS or not erp_channels:
+	if _norm(src["channel"]) not in CHANNEL_PLACEHOLDERS:
 		return
-	found = erp_channels.get(src["customer_id"], [])
+	found = (erp_channels or {}).get(src["customer_id"], [])
 	if len(found) == 1:
 		src["channel"] = found[0]
 		report["channel_from_erp"] += 1
 	elif found:
 		report["channel_ambiguous"] += 1
+	elif default_channel:  # напр. первинка-2 (рішення власника 2026-12-24): без каналу — «База»
+		src["channel"] = default_channel
+		report["channel_default"] += 1
 	else:
 		report["channel_unresolved"] += 1
 
 
-def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", erp_channels=None):
+def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", erp_channels=None, default_channel=None):
 	"""Рядки джерела (словники з `parse_source_row`) → (рядки листа обміну, звіт). Чиста функція, без запису."""
 	titles = o.titles_for(calc_type)
 	report = defaultdict(int)
@@ -265,7 +268,7 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 			if has_money(src):
 				report["rows_without_date_with_money"] += 1
 			continue
-		resolve_channel(src, erp_channels, report)
+		resolve_channel(src, erp_channels, report, default_channel)
 		customer = src["customer_id"]
 		unknown = (not customer) or _norm(customer) == "невідомо"
 		if unknown:
@@ -363,7 +366,7 @@ def get_unknown_customer():
 
 
 def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type="пили", dry_run=True,
-		source_sheet=SOURCE_SHEET, target_sheet=o.ORDERS_SHEET):
+		source_sheet=SOURCE_SHEET, target_sheet=o.ORDERS_SHEET, default_channel=None):
 	"""Читає лист «Замовлення» (тільки читання) і готує рядки для `замовлення_erp` (T5.3б).
 
 	`limit`/`offset` — скільки рядків джерела взяти і з якого пропустити (тест на перших N). Запис — лише у порожній лист обміну."""
@@ -380,7 +383,7 @@ def convert_orders_sheet(sheet_id, prefix="P1", limit=None, offset=0, calc_type=
 	data = [(n, r) for n, r in enumerate(values[1:], start=2) if any(str(c).strip() for c in r)]
 	data = data[offset: offset + limit if limit else None]
 	parsed = [(n, parse_source_row(r, index)) for n, r in data]
-	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type, erp_channels=get_erp_channels(parsed))
+	rows, report, titles = convert_rows(parsed, prefix, get_unknown_customer(), calc_type, erp_channels=get_erp_channels(parsed), default_channel=default_channel)
 	ids = {r["customer_id"] for _, r in parsed if r["customer_id"] and _norm(r["customer_id"]) != "невідомо"}
 	existing = set(frappe.get_all("Customer", filters={"name": ["in", list(ids)]}, pluck="name")) if ids else set()
 	report["customers_missing_in_erp"] = sorted(ids - existing)[:30]
