@@ -144,6 +144,7 @@ def parse_source_row(row, index):
 		"date_raw": cell("date"), "date": to_date(cell("date")),
 		"channel": _text(cell("channel")), "customer_id": _text(cell("customer_id")), "item": _text(cell("item")),
 		"length": to_number(cell("length")), "qty": to_number(cell("qty")),
+		"price_client": _price(cell("price_client")), "price_dealer": _price(cell("price_dealer")),
 		"rate_client": to_number(cell("rate_client")), "rate_manager": to_number(cell("rate_manager")),
 		"weld_choice": str(cell("weld_choice")).strip().upper() == "TRUE", "weld_price": to_number(cell("weld_price")),
 		"sharpen_choice": _text(cell("sharpen_choice")), "sharpen_price": to_number(cell("sharpen_price")),
@@ -153,6 +154,12 @@ def parse_source_row(row, index):
 		"delivery_status": _text(cell("delivery_status")), "docs": _text(cell("docs")), "receipt": _text(cell("receipt")),
 		"supplier": _text(cell("supplier")), "carrier": _text(cell("carrier")), "ttn": _text(cell("ttn")),
 	}
+
+
+def _price(value):
+	"""Ціна за одиницю (євро з прайсу): число > 0; «знято», «зміна прайсу», «внести вручну», #REF!, 0 → None (не вигадуємо)."""
+	number = to_number(value)
+	return number if number and number > 0 else None
 
 
 def has_money(src):
@@ -324,7 +331,8 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 				"delivery_status": src["delivery_status"], "docs": src["docs"], "receipt": src["receipt"],
 				"supplier": src["supplier"], "carrier": src["carrier"], "ttn": src["ttn"],
 			}
-			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"], advance=src["advance"],  # аванс лише в рядку пили, зварка його не дублює
+			saw = dict(common, item=src["item"], saw_length=src["length"], qty=qty, delivery_amount=src["delivery"],
+					price_client=src["price_client"], price_supplier=src["price_dealer"], advance=src["advance"],  # аванс лише в рядку пили, зварка його не дублює
 				amount=_money(amount - weld - sharpen_sum), cost=cost, profit=_money(amount - weld - sharpen_sum - cost), result="конвертація: " + "; ".join(notes) if notes else "")
 			out.append(saw)
 			if _has_weld(src):
@@ -336,6 +344,8 @@ def convert_rows(source_rows, prefix, unknown_customer, calc_type="пили", er
 			report["sum_amount"] += amount
 			report["sum_cost"] += cost
 			report["sum_advance"] += src["advance"] or 0.0
+			report["rows_with_price_client"] += 1 if src["price_client"] else 0
+			report["rows_with_price_dealer"] += 1 if src["price_dealer"] else 0
 			report["advance_orders_rows"] += 1 if src["advance"] else 0
 			report["sum_profit"] += amount - cost
 			report["sum_profit_source"] += src["profit"] if src["profit"] is not None else (amount - (src["cost"] or 0))
