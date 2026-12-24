@@ -39,6 +39,9 @@ from . import orders_sync as o
 
 SOURCE_SHEET = "Замовлення"
 WELD_ITEM = "Спайка звичайна"
+# Значення колонки «склад» → постачальник ERP (рішення власника 2026-12-24, вторинка). Ключ — без регістру.
+# «заточка СМТ» — не постачальник, а послуга заточки в CMT; «-» і «інше» — постачальника немає.
+SUPPLIER_ALIASES = {"заточка смт": "CMT", "анатолій баліцький": "А. Баліцький", "-": "", "інше": ""}
 UNSPECIFIED_ITEM = "Інше"  # рядок без назви товару (рішення власника 2026-12-24); в ERP — товар `інше`
 UNKNOWN_CUSTOMER_NAME = "Невідомо"
 WELD_DATA_FROM = date(2018, 11, 8)  # з цієї дати в таблиці є ціна зварки
@@ -133,6 +136,11 @@ def _text(value):
 	return "" if text.upper().startswith(("#N/A", "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#ERROR!")) else text
 
 
+def normalize_supplier(value):
+	text = _text(value)
+	return SUPPLIER_ALIASES.get(_norm(text), text)
+
+
 def _money(value):
 	return None if value is None else round(value, 2)
 
@@ -155,7 +163,7 @@ def parse_source_row(row, index):
 		"amount": to_number(cell("amount")), "cost": to_number(cell("cost")), "profit": to_number(cell("profit")),
 		"salary": _text(cell("salary")), "manager": _text(cell("manager")), "payment_status": _text(cell("payment_status")),
 		"delivery_status": _text(cell("delivery_status")), "docs": _text(cell("docs")), "receipt": _text(cell("receipt")),
-		"supplier": _text(cell("supplier")), "carrier": _text(cell("carrier")), "ttn": _text(cell("ttn")),
+		"supplier": normalize_supplier(cell("supplier")), "carrier": _text(cell("carrier")), "ttn": _text(cell("ttn")),
 	}
 
 
