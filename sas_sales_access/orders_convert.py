@@ -254,11 +254,13 @@ def resolve_channel(src, erp_channels, report, default_channel=None):
 	if len(found) == 1:
 		src["channel"] = found[0]
 		report["channel_from_erp"] += 1
-	elif found:
-		report["channel_ambiguous"] += 1
 	elif default_channel:  # напр. первинка-2 (рішення власника 2026-12-24): без каналу — «База»
 		src["channel"] = default_channel
 		report["channel_default"] += 1
+		if found:
+			report["channel_default_ambiguous"] += 1  # у клієнта кілька каналів — взято default_channel
+	elif found:
+		report["channel_ambiguous"] += 1
 	else:
 		report["channel_unresolved"] += 1
 
